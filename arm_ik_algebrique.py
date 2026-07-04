@@ -120,7 +120,7 @@ def ik_auto(X, Y, Z, phi_deg=0, theta5_servo_deg=90, step=5):
 # ─────────────────────────────────────────────────────────────
 # IK MIROIR — pour cibles avec Y < 0
 #
-# Principe (Donald Riquelme) :
+# Principe () :
 #   1. La cible (X,Y,Z) avec Y<0 a un azimut hors [0°,180°]
 #      → on prend le vecteur opposé (-X,-Y,Z) : même R, même Z
 #   2. On résout l'IK sur (-X,-Y,Z) normalement
