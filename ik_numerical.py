@@ -15,18 +15,18 @@ JOINT_LIMITS = [
     (-np.pi/2, np.pi  ),   # J5
 ]
 
-TOL        = 10.0    # mm  — tolérance de convergence
-ALPHA      = 0.5     # pas d'intégration
-MAX_ITER   = 1000    # itérations max par restart
-LAMBDA_MAX = 0.05    # amortissement DLS max
-EPSILON    = 0.01    # seuil de manipulabilité pour activer λ
-N_RESTARTS = 5       # restarts aléatoires en plus du point de départ
-N_SUBSTEPS = 20      # nb de points intermédiaires pour l'interpolation cartésienne
+TOL        = 10.0    # mm  — convergence tolerance
+ALPHA      = 0.5     # integration step
+MAX_ITER   = 1000    # max iterations per restart
+LAMBDA_MAX = 0.05    # max DLS damping
+EPSILON    = 0.01    # manipulability threshold to activate λ
+N_RESTARTS = 5       # random restarts in addition to the starting point
+N_SUBSTEPS = 20      # number of intermediate points for cartesian interpolation
 
 # ─────────────────────────────────────────────────────────────
 # FK
-# Entrée  : angles servos en degrés (5 valeurs)
-# Sortie  : xyz effecteur en mm, matrice T06, dict frames T01..T06
+# Input  : servo angles in degrees (5 values)
+# Output : end-effector xyz in mm, T06 matrix, T01..T06 frames dict
 # ─────────────────────────────────────────────────────────────
 def fk(angles_servos_deg):
     thetas = np.radians(angles_servos_deg) - OFFSET
@@ -45,7 +45,7 @@ def fk(angles_servos_deg):
     return T06[:3, 3], T06, frames
 
 # ─────────────────────────────────────────────────────────────
-# JACOBIENNE  (3×5 — position uniquement)
+# JACOBIAN  (3×5 — position only)
 # J[:,i] = z_i × (p_e - p_i)
 # ─────────────────────────────────────────────────────────────
 def jacobian(thetas_int, frames):
@@ -58,9 +58,9 @@ def jacobian(thetas_int, frames):
     return J
 
 # ─────────────────────────────────────────────────────────────
-# MANIPULABILITE  (normalisée par LC³ pour être sans unité)
+# MANIPULABILITY  (normalized by LC³ to be unitless)
 # ─────────────────────────────────────────────────────────────
-LC = L3 + L4   # longueur caractéristique (mm)
+LC = L3 + L4   # characteristic length (mm)
 
 def manipulabilite(angles_servos_deg):
     _, _, frames = fk(angles_servos_deg)
@@ -69,19 +69,19 @@ def manipulabilite(angles_servos_deg):
     return np.sqrt(abs(np.linalg.det(Jv @ Jv.T)))
 
 def manipulabilite_norm(angles_servos_deg):
-    """Manipulabilité normalisée — sans unité, ∈ [0, ~1.2]"""
+    """Normalized manipulability — unitless, ∈ [0, ~1.2]"""
     return manipulabilite(angles_servos_deg) / (LC**3)
 
 # ─────────────────────────────────────────────────────────────
-# PHI REEL
-# phi = T2_int + T3_int + T4_int  (fermeture géométrique)
+# REAL PHI
+# phi = T2_int + T3_int + T4_int  (geometric closure)
 # ─────────────────────────────────────────────────────────────
 def phi_reel(angles_servos_deg):
     t = np.radians(angles_servos_deg) - OFFSET
     return np.degrees(t[1] + t[2] + t[3])
 
 # ─────────────────────────────────────────────────────────────
-# IK NUMÉRIQUE — DLS avec multi-restart
+# NUMERICAL IK — DLS with multi-restart
 # ─────────────────────────────────────────────────────────────
 def _clip(thetas_int):
     for i, (lo, hi) in enumerate(JOINT_LIMITS):
@@ -89,7 +89,7 @@ def _clip(thetas_int):
     return thetas_int
 
 def _ik_depuis(target_mm, thetas_int_init):
-    """Une tentative de convergence depuis un point de départ donné."""
+    """One convergence attempt from a given starting point."""
     target = np.array(target_mm, dtype=float)
     thetas = np.array(thetas_int_init, dtype=float)
     best   = thetas.copy()
@@ -108,7 +108,7 @@ def _ik_depuis(target_mm, thetas_int_init):
 
         Jv    = jacobian(thetas, frames)
         manip = np.sqrt(abs(np.linalg.det(Jv @ Jv.T)))
-        # Amortissement adaptatif : activé seulement près des singularités
+        # Adaptive damping: activated only near singularities
         lam2  = LAMBDA_MAX**2 * (1 - (manip/EPSILON)**2) if manip < EPSILON else 0.0
         J_dls = Jv.T @ np.linalg.inv(Jv @ Jv.T + lam2 * np.eye(3))
         thetas = _clip(thetas + ALPHA * J_dls @ err_vec)
@@ -117,19 +117,19 @@ def _ik_depuis(target_mm, thetas_int_init):
 
 def ik(X, Y, Z, theta5_servo_deg=90, angles_depart=None, verbose=True):
     """
-    IK numérique DLS avec multi-restart.
+    Numerical IK, DLS with multi-restart.
 
-    Paramètres
+    Parameters
     ----------
-    X, Y, Z           : position cible en mm
-    theta5_servo_deg  : angle servo pince (non optimisé, fixé)
-    angles_depart     : position de départ en degrés servos
-                        Si None → position neutre HOME [90,90,90,0,90]
-    verbose           : affiche un message si non convergé
+    X, Y, Z           : target position in mm
+    theta5_servo_deg  : gripper servo angle (not optimized, fixed)
+    angles_depart     : starting position in servo degrees
+                        If None → neutral HOME position [90,90,90,0,90]
+    verbose           : prints a message if not converged
 
-    Retourne
-    --------
-    array(5,) angles servos en degrés, ou None si échec
+    Returns
+    -------
+    array(5,) servo angles in degrees, or None on failure
     """
     target = np.array([X, Y, Z])
 
@@ -138,12 +138,7 @@ def ik(X, Y, Z, theta5_servo_deg=90, angles_depart=None, verbose=True):
     else:
         home_int = np.zeros(5)
 
-    # ── Interpolation cartésienne ──
-    # Un grand saut d'un coup (HOME -> cible lointaine) fait souvent
-    # osciller/diverger le DLS avec un ALPHA fixe. On découpe le trajet
-    # en N_SUBSTEPS points intermédiaires et on "warm-start" chaque
-    # sous-étape avec le résultat de la précédente (comme compute_trajectory
-    # dans arm_controller_test_clavier.py).
+    # Cartesian interpolation (avoids DLS overshoot on large moves)
     xyz_depart, _, _ = fk(np.degrees(home_int + OFFSET))
     thetas_courant    = home_int.copy()
     sous_echec        = False
@@ -159,10 +154,7 @@ def ik(X, Y, Z, theta5_servo_deg=90, angles_depart=None, verbose=True):
     best_thetas = thetas_courant.copy()
     best_err    = err
 
-    # ── Fallback multi-restart ──
-    # Si l'interpolation directe échoue (obstacle articulaire, singularité,
-    # cible hors d'atteinte depuis ce chemin), on retente depuis des
-    # positions aléatoires, en direct sur la cible finale.
+    # Fallback: multi-restart if interpolation fails
     if sous_echec or best_err > TOL:
         rng    = np.random.default_rng(42)
         starts = [home_int.copy()]
@@ -258,7 +250,7 @@ if __name__ == "__main__":
     print(SEP)
     print("  IK — DEPUIS POSITION COURANTE (warm start)")
     print(SEP)
-    # Simule un déplacement séquentiel depuis la position précédente
+    # Simulates a sequential move from the previous position
     sequence = [
         (0,   163.85, 273.20, "HOME"),
         (50,  150,    280,    "Deplacement 1"),
