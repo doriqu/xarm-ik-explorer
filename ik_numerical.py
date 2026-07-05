@@ -21,6 +21,7 @@ MAX_ITER   = 1000    # itérations max par restart
 LAMBDA_MAX = 0.05    # amortissement DLS max
 EPSILON    = 0.01    # seuil de manipulabilité pour activer λ
 N_RESTARTS = 5       # restarts aléatoires en plus du point de départ
+N_SUBSTEPS = 20      # nb de points intermédiaires pour l'interpolation cartésienne
 
 # ─────────────────────────────────────────────────────────────
 # FK
@@ -137,23 +138,45 @@ def ik(X, Y, Z, theta5_servo_deg=90, angles_depart=None, verbose=True):
     else:
         home_int = np.zeros(5)
 
-    # Multi-restart : départ courant + N_RESTARTS positions aléatoires
-    rng    = np.random.default_rng(42)
-    starts = [home_int.copy()]
-    for _ in range(N_RESTARTS):
-        rand = np.array([rng.uniform(lo, hi) for lo, hi in JOINT_LIMITS])
-        starts.append(rand)
+    # ── Interpolation cartésienne ──
+    # Un grand saut d'un coup (HOME -> cible lointaine) fait souvent
+    # osciller/diverger le DLS avec un ALPHA fixe. On découpe le trajet
+    # en N_SUBSTEPS points intermédiaires et on "warm-start" chaque
+    # sous-étape avec le résultat de la précédente (comme compute_trajectory
+    # dans arm_controller_test_clavier.py).
+    xyz_depart, _, _ = fk(np.degrees(home_int + OFFSET))
+    thetas_courant    = home_int.copy()
+    sous_echec        = False
 
-    best_thetas = None
-    best_err    = np.inf
-
-    for start in starts:
-        thetas, err = _ik_depuis(target, start)
-        if err < best_err:
-            best_err    = err
-            best_thetas = thetas.copy()
-        if err < TOL:
+    for step in range(1, N_SUBSTEPS + 1):
+        alpha       = step / N_SUBSTEPS
+        sous_cible  = xyz_depart + alpha * (target - xyz_depart)
+        thetas_courant, err = _ik_depuis(sous_cible, thetas_courant)
+        if err > TOL:
+            sous_echec = True
             break
+
+    best_thetas = thetas_courant.copy()
+    best_err    = err
+
+    # ── Fallback multi-restart ──
+    # Si l'interpolation directe échoue (obstacle articulaire, singularité,
+    # cible hors d'atteinte depuis ce chemin), on retente depuis des
+    # positions aléatoires, en direct sur la cible finale.
+    if sous_echec or best_err > TOL:
+        rng    = np.random.default_rng(42)
+        starts = [home_int.copy()]
+        for _ in range(N_RESTARTS):
+            rand = np.array([rng.uniform(lo, hi) for lo, hi in JOINT_LIMITS])
+            starts.append(rand)
+
+        for start in starts:
+            thetas, err = _ik_depuis(target, start)
+            if err < best_err:
+                best_err    = err
+                best_thetas = thetas.copy()
+            if err < TOL:
+                break
 
     if best_err > TOL:
         if verbose:
