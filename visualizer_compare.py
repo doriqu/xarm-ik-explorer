@@ -691,8 +691,7 @@ def reset(_=None):
 def save_screenshot(path=SCREENSHOT_PATH):
     os.makedirs(os.path.dirname(path) or '.', exist_ok=True)
     fig.savefig(path, dpi=200, facecolor=BG)
-    log('IO', 'screenshot saved: ' + os.path.relpath(path, HERE))
-    fig.canvas.draw_idle()
+    print('screenshot saved:', os.path.relpath(path, HERE))   # terminal only, keeps the log clean
 
 def on_key(event):
     typing = any(tb.capturekeystrokes for tb in fields.values())

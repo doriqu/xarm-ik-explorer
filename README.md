@@ -148,7 +148,7 @@ dofbot-ik-explorer/
 
 **Visualizer:** FK mode drives both arms from five sliders; IK mode takes a target `(X, Y, Z)` and a wrist pitch `φ` (or one of four example targets) and animates each solver to its own solution. The side panel compares status, position error, solve time, tool position, wrist pitch and manipulability; the bottom panels show the servo commands and an event log.
 
-Shortcuts: `Enter` solve, `S` save a 2720×1440 screenshot to `docs/assets/`, `R` reset. A screenshot can also be rendered without opening a window:
+Shortcuts: `Enter` solve, `S` save a 200 dpi screenshot to `docs/assets/`, `R` reset. A screenshot can also be rendered without opening a window:
 
 ```bash
 python visualizer_compare.py --screenshot shot.png --target 100 -100 300   # IK, optional --phi 10
