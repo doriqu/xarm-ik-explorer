@@ -17,7 +17,7 @@ An analytical solver that returns servo commands in **under a millisecond with ~
 
 | | |
 |---|---|
-| **Everything from the URDF** | Link lengths, joint limits, home offsets and the full DH chain are extracted by hand. The vendor IK API is never called. |
+| **Everything from the URDF** | Link lengths, joint limits, home offsets and the full DH chain are extracted by hand. The solvers never call the vendor IK library; it was only used as a reference when testing on the physical arm. |
 | **Geometric angles go straight to servo commands** | No DH angles as a relay in the analytical solver. Three one-line relations: `s2 = θ'2`, `s3 = 90° + θ'3`, `s4 = 90° + θ'4`. |
 | **It reaches behind the robot** | J1 only turns `0°–180°`, so targets with `Y < 0` look unreachable. A mirror trick, `s_i → 180° − s_i` on J2–J4, solves them with the same solver. |
 | **Measured, not claimed** | Every number below comes from `benchmark.py`, which you can rerun. |
@@ -41,7 +41,7 @@ The full derivation, with figures and worked examples, is in the **[technical re
 
 Notes you should know before trusting these:
 - The numerical residual is set by its tolerance (`TOL = 10 mm`), not by the method. With `TOL = 0.01 mm` it reaches 0.018 mm median, at a median time of about 210 ms instead of 12 ms.
-- Errors are **model errors** (consistency with the DH forward model). Nothing was measured on the physical arm.
+- Errors are **model errors** (consistency with the DH forward model). The analytical solver was deployed on the physical DOFBOT and the arm reached the commanded positions (the DOFBOT's native inverse kinematics library served as the reference), but its positioning error was not measured with an instrument.
 - Timings are from one Python/NumPy run on a Linux laptop, so treat them as indicative.
 
 Reproduce with `python benchmark.py`.
@@ -146,7 +146,14 @@ dofbot-ik-explorer/
 
 **Numerical solver in one line:** damped least squares on the position Jacobian, damping that switches on near singularities, Cartesian interpolation from the current pose, and multi-restart as a fallback.
 
-**Visualizer:** FK mode drives both arms from five sliders; IK mode takes a target `(X, Y, Z)` and animates each solver to its own solution, with a live dashboard (error, time, manipulability, joint angles) and a debug log.
+**Visualizer:** FK mode drives both arms from five sliders; IK mode takes a target `(X, Y, Z)` and a wrist pitch `φ` (or one of four example targets) and animates each solver to its own solution. The side panel compares status, position error, solve time, tool position, wrist pitch and manipulability; the bottom panels show the servo commands and an event log.
+
+Shortcuts: `Enter` solve, `S` save a 2720×1440 screenshot to `docs/assets/`, `R` reset. A screenshot can also be rendered without opening a window:
+
+```bash
+python visualizer_compare.py --screenshot shot.png --target 100 -100 300   # IK, optional --phi 10
+python visualizer_compare.py --screenshot shot.png --fk 60 60 120 40 90    # FK servo vector
+```
 
 ---
 

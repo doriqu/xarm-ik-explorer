@@ -134,8 +134,9 @@ a solution for every target. The analytical solver has a median residual of
 about \SI{1}{\milli\second} per call. The numerical solver's residual is set by its
 convergence tolerance: with the default \SI{10}{\milli\metre} its median residual is
 \SI{7.8}{\milli\metre}, and a tolerance of \SI{0.01}{\milli\metre} brings it down to
-\SI{0.018}{\milli\metre} at a higher computing cost. All residuals measure
-consistency with the kinematic model, not accuracy on the physical arm.
+\SI{0.018}{\milli\metre} at a higher computing cost. These residuals measure
+consistency with the kinematic model. The analytical solver was also deployed on
+the physical DOFBOT, which reached the commanded positions.
 
 \tableofcontents
 \clearpage
@@ -188,9 +189,16 @@ analytical solver additionally controls the wrist pitch $\varphi$ (the tool
 angle in the vertical plane of the arm). The fifth joint only rotates the gripper
 about its own axis and is set directly by the user.
 
-All results are model results: an error reported in this document is the
-distance between a target and the forward kinematics of the computed servo
-vector. No measurement was made on the physical robot.
+The analytical solver was deployed on the physical DOFBOT: the servo commands
+computed by \texttt{arm\_ik\_algebrique.py} were sent to the arm, which reached
+the requested positions. The DOFBOT's native inverse kinematics library was used as the
+reference for these on-robot tests.
+
+The errors reported in this document are nevertheless model results: an error
+is the distance between a target and the forward kinematics of the computed
+servo vector. The position of the physical tool was not measured with an
+external instrument, so these figures do not quantify the physical positioning
+accuracy.
 
 \section{Notation}
 
@@ -1514,7 +1522,8 @@ Generality & specific to this arm geometry & any serial chain with a forward mod
   $\varphi$, and J5 is set by the user.
 \item The model neglects the small URDF offsets of Table~\ref{tab:neglected} (a few
   tenths of a millimetre). All reported errors measure consistency with this
-  model, not accuracy on the physical robot.
+  model. The analytical solver reached the commanded positions on the physical
+  arm, but its positioning error there was not measured with an instrument.
 \item Analytical solver: the returned pitch may differ from the requested one (search
   in $5^\circ$ steps), and any result with an error above \SI{1}{\milli\metre} is
   rejected.
@@ -1553,7 +1562,7 @@ target by target.
 
 Possible extensions include constraining the full end-effector orientation,
 modelling collisions with the table and the robot body, and measuring the
-accuracy of both solvers on the physical arm.
+positioning accuracy on the physical arm with an external instrument.
 
 % ══════════════════════════════════════════════════════════════════════════
 \appendix

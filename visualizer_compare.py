@@ -109,7 +109,19 @@ def chain_points(servos):
                                    ('T01', 'T02', 'T03', 'T04', 'T05', 'T06')])
 
 def wrist_pitch(servos):
-    return NUM.phi_reel(servos)
+    """Tool pitch above the horizontal, measured outwards (towards the tool tip side).
+
+    For a mirrored configuration this is the requested pitch, not the in-plane
+    angle 180 - phi used internally by the mirror construction."""
+    tip, T06, _ = NUM.fk(servos)
+    axis = T06[:3, 2]
+    r = np.hypot(tip[0], tip[1])
+    if r > 1e-6:
+        out = tip[:2] / r
+    else:
+        a = np.radians(servos[0])
+        out = np.array([np.cos(a), np.sin(a)])
+    return float(np.degrees(np.arctan2(axis[2], axis[:2] @ out)))
 
 def manipulability(servos):
     return NUM.manipulabilite(servos) / LC**3
@@ -199,7 +211,7 @@ def init_view(x, title, subtitle, color):
     fig.text(x + VIEW_W - 0.012, TOP - 0.028, subtitle, fontsize=7.6,
              color=TEXT3, va='center', ha='right')
 
-    ax = fig.add_axes([x + 0.004, VIEW_Y0 + 0.040, VIEW_W - 0.008, VIEW_H - 0.085],
+    ax = fig.add_axes([x + 0.004, VIEW_Y0 + 0.040, VIEW_W - 0.008, VIEW_H - 0.082],
                       projection='3d')
     ax.set_facecolor(CARD)
     for axis in (ax.xaxis, ax.yaxis, ax.zaxis):
@@ -209,12 +221,13 @@ def init_view(x, title, subtitle, color):
         axis._axinfo['tick'].update(inward_factor=0, outward_factor=0.2)
         axis.line.set_color(GRID)
     ax.tick_params(colors=TEXT3, labelsize=6.2, pad=0)
-    for lbl, f in (('X (mm)', ax.set_xlabel), ('Y (mm)', ax.set_ylabel), ('Z (mm)', ax.set_zlabel)):
-        f(lbl, fontsize=7, color=TEXT3, labelpad=-4)
-    ax.set_xlim(-350, 350); ax.set_ylim(-350, 350); ax.set_zlim(0, 450)
+    ax.set_xlabel('X (mm)', fontsize=7, color=TEXT3, labelpad=-6)
+    ax.set_ylabel('Y (mm)', fontsize=7, color=TEXT3, labelpad=-6)
+    ax.text(340, 340, 500, 'Z (mm)', fontsize=7, color=TEXT3, ha='center', va='bottom')
+    ax.set_xlim(-340, 340); ax.set_ylim(-340, 340); ax.set_zlim(0, 450)
     ax.set_xticks([-300, 0, 300]); ax.set_yticks([-300, 0, 300]); ax.set_zticks([0, 200, 400])
     try:
-        ax.set_box_aspect((1, 1, 0.66), zoom=1.12)
+        ax.set_box_aspect((1, 1, 0.66), zoom=1.16)
     except TypeError:
         ax.set_box_aspect((1, 1, 0.66))
     ax.view_init(elev=22, azim=-55)
@@ -318,8 +331,8 @@ for i in range(5):
                    va='center', ha='right')
     sliders.append((sl, val))
     fk_artists += [lbl, ax_s, val]
-fk_hint = fig.text(IN_X0, CTRL_Y0 + 0.034, 'Drag the sliders: both arms follow the same servo commands.',
-                   fontsize=7.4, color=TEXT3, va='center')
+fk_hint = fig.text(IN_X0, CTRL_Y0 + 0.038, 'Drag the sliders: both arms follow\nthe same servo commands.',
+                   fontsize=7.4, color=TEXT3, va='center', linespacing=1.4)
 fk_artists.append(fk_hint)
 
 # ── IK section: target fields and solve button ──
@@ -342,11 +355,24 @@ for k, (key, label, init) in enumerate([('x', 'X  (mm)', '100'), ('y', 'Y  (mm)'
     fields[key] = tb
     ik_artists += [lbl, ax_f]
 
-ik_hint = fig.text(IN_X0, FIELD_Y - 0.026,
-                   'φ is the wrist pitch requested from the analytical solver;\n'
-                   'the numerical solver chooses its own pitch.',
-                   fontsize=7.4, color=TEXT3, va='top', linespacing=1.4)
+ik_hint = fig.text(IN_X0, FIELD_Y - 0.024,
+                   'φ: wrist pitch asked from the analytical solver (the numerical one picks its own).',
+                   fontsize=7.2, color=TEXT3, va='center')
 ik_artists.append(ik_hint)
+
+PRESETS = [('Front', (0, 200, 250)), ('Side', (150, 100, 300)),
+           ('Behind  Y<0', (100, -100, 300)), ('Unreachable', (300, 300, 100))]
+PRE_Y = FIELD_Y - 0.120
+ik_artists.append(fig.text(IN_X0, PRE_Y + 0.054, 'Example targets', fontsize=7.6,
+                           color=TEXT2, va='center'))
+preset_buttons = []
+for k, (name, xyz) in enumerate(PRESETS):
+    ax_p = fig.add_axes([IN_X0 + k * (FW + 0.008), PRE_Y + 0.004, FW, 0.034])
+    b = widgets.Button(ax_p, name, color=FIELD, hovercolor=GRID)
+    b.label.set_color(TEXT2); b.label.set_fontsize(7.6)
+    style_box(ax_p)
+    preset_buttons.append((b, xyz))
+    ik_artists.append(ax_p)
 
 BTN_Y = CTRL_Y0 + 0.016
 ax_go = fig.add_axes([IN_X0, BTN_Y, IN_W * 0.64, 0.044])
@@ -421,16 +447,19 @@ for i, (lo, hi) in enumerate(LIMITS):
     ax_bars.barh(i, hi - lo, left=lo, height=0.78, color=FIELD, zorder=0)
 bars_a = ax_bars.barh(np.arange(5) - 0.18, HOME, height=0.32, color=C_ALG, zorder=2)
 bars_n = ax_bars.barh(np.arange(5) + 0.18, HOME, height=0.32, color=C_NUM, zorder=2)
-bar_vals = [fig.text(LEFT_X0 + JW - 0.010, 0, '', fontsize=7, family=MONO, color=TEXT2,
-                     ha='right', va='center') for _ in range(5)]
+bar_vals = [(fig.text(LEFT_X0 + JW - 0.046, 0, '', fontsize=7, family=MONO, color=C_ALG,
+                      ha='right', va='center'),
+             fig.text(LEFT_X0 + JW - 0.010, 0, '', fontsize=7, family=MONO, color=C_NUM,
+                      ha='right', va='center')) for _ in range(5)]
 
 def place_bar_values():
     """Align the value labels (ALG / NUM) with each joint row."""
     fig.canvas.draw_idle()
     inv = fig.transFigure.inverted()
-    for i, t in enumerate(bar_vals):
+    for i, pair in enumerate(bar_vals):
         _, y = inv.transform(ax_bars.transData.transform((0, i)))
-        t.set_y(y)
+        for t in pair:
+            t.set_y(y)
 
 # ═══════════════════════════════════════════════════════════════════════════
 # EVENT LOG CARD
@@ -444,10 +473,10 @@ log_lines = [fig.text(LOG_X0 + 0.012, BOTTOM + BOT_H - 0.058 - i * 0.028, '',
              for i in range(N_LOG)]
 log_buffer = []
 TAG_COLORS = {'SYS': TEXT3, 'ALG': C_ALG, 'NUM': C_NUM, 'IK': C_TGT, 'ERR': C_FAIL, 'IO': TEXT2}
-LOG_CHARS = int(LOG_W * FIG_W / 0.062)
+LOG_CHARS = int((LOG_W - 0.024) * FIG_W / 0.0635)
 
 def log(tag, msg):
-    line = '{}  {:<3}  {}'.format(time.strftime('%H:%M:%S'), tag, msg)
+    line = '{} {:<3} {}'.format(time.strftime('%H:%M:%S'), tag, msg)
     log_buffer.append((line[:LOG_CHARS], TAG_COLORS.get(tag, TEXT2)))
     del log_buffer[:-N_LOG]
     for t, (s, c) in zip(log_lines, log_buffer + [('', TEXT2)] * N_LOG):
@@ -512,7 +541,7 @@ def update_panels(sa, sn, tip_a, tip_n):
         cells[k + '_n'].set_text('{:.2f}'.format(tip_n[idx]))
     phi_a = '{:.1f}'.format(wrist_pitch(sa))
     if r['phi_used'] is not None and abs(r['phi_used'] - state['phi_req']) > 1e-9:
-        phi_a = '{:.1f}  (req. {:.0f})'.format(wrist_pitch(sa), state['phi_req'])
+        phi_a = '{:.1f} (asked {:.0f})'.format(wrist_pitch(sa), state['phi_req'])
     cells['phi_a'].set_text(phi_a)
     cells['phi_n'].set_text('{:.1f}'.format(wrist_pitch(sn)))
     cells['manip_a'].set_text('{:.3f}'.format(manipulability(sa)))
@@ -527,7 +556,8 @@ def update_panels(sa, sn, tip_a, tip_n):
     for i in range(5):
         bars_a[i].set_width(sa[i])
         bars_n[i].set_width(sn[i])
-        bar_vals[i].set_text('{:6.1f}  {:6.1f}'.format(sa[i], sn[i]))
+        bar_vals[i][0].set_text('{:.1f}'.format(sa[i]))
+        bar_vals[i][1].set_text('{:.1f}'.format(sn[i]))
     for i, (sl, val) in enumerate(sliders):
         val.set_text('{:.1f}°'.format(sl.val))
 
@@ -553,6 +583,8 @@ def set_mode(mode):
     for tb in fields.values():
         tb.set_active(not fk)
     btn_go.set_active(not fk)
+    for b, _ in preset_buttons:
+        b.set_active(not fk)
 
     for btn, active, color in ((btn_fk, fk, C_ALG), (btn_ik, not fk, C_TGT)):
         btn.color = color + '26' if active else FIELD
@@ -593,12 +625,12 @@ def solve(_=None, animate=True):
         X, Y, Z = (float(fields[k].text.replace(',', '.')) for k in ('x', 'y', 'z'))
         phi = float(fields['phi'].text.replace(',', '.') or 0)
     except ValueError:
-        log('ERR', 'invalid input: X, Y, Z and φ must be numbers')
+        log('ERR', 'invalid input (numbers only)')
         fig.canvas.draw_idle()
         return
     state['target'] = [X, Y, Z]
     state['phi_req'] = phi
-    log('IK', 'target ({:.1f}, {:.1f}, {:.1f}) mm, φ = {:.0f}°'.format(X, Y, Z, phi))
+    log('IK', 'target ({:.0f}, {:.0f}, {:.0f}) mm  φ {:.0f}°'.format(X, Y, Z, phi))
 
     t0 = time.perf_counter()
     res_a, phi_used = ALG.ik_auto_full(X, Y, Z, phi_deg=phi, theta5_servo_deg=state['alg'][4])
@@ -615,16 +647,17 @@ def solve(_=None, animate=True):
     if res_a is not None:
         method = 'mirror' if Y < 0 else 'direct'
         if abs(phi_used - phi) > 1e-9:
-            method += ' + φ search'
-        log('ALG', 'solved in {:.2f} ms, error {:.3f} mm ({})'.format(t_a, err_a, method))
+            method += ' + φ adjusted'
+        log('ALG', '{:.2f} ms, err {:.3f} mm, {}'.format(t_a, err_a,
+                                                        method.replace(' + φ adjusted', ', φ adj.')))
     else:
         log('ALG', 'no solution ({:.2f} ms)'.format(t_a))
     if res_n is not None:
-        log('NUM', 'solved in {:.1f} ms, error {:.2f} mm'.format(t_n, err_n))
+        log('NUM', '{:.1f} ms, err {:.2f} mm'.format(t_n, err_n))
     else:
         log('NUM', 'no solution ({:.1f} ms)'.format(t_n))
     if res_a is None and res_n is None:
-        log('SYS', 'target outside the workspace, arms not moved')
+        log('SYS', 'outside the workspace, arms not moved')
 
     state['res'].update(st_a='ok' if res_a is not None else 'fail',
                         st_n='ok' if res_n is not None else 'fail',
@@ -652,7 +685,7 @@ def reset(_=None):
     st = 'fk' if state['mode'] == 'FK' else 'idle'
     state['res'].update(st_a=st, st_n=st, err_a=None, err_n=None, t_a=None, t_n=None,
                         method_a=None, phi_used=None)
-    log('SYS', 'reset to HOME [90, 90, 90, 0, 90]')
+    log('SYS', 'reset to HOME')
     redraw()
 
 def save_screenshot(path=SCREENSHOT_PATH):
@@ -677,6 +710,15 @@ btn_ik.on_clicked(lambda _: set_mode('IK'))
 for sl, _ in sliders:
     sl.on_changed(on_slider)
 btn_go.on_clicked(solve)
+
+def make_preset(xyz):
+    def go(_):
+        for key, v in zip(('x', 'y', 'z'), xyz):
+            fields[key].set_val(str(v))
+        solve()
+    return go
+for b, xyz in preset_buttons:
+    b.on_clicked(make_preset(xyz))
 btn_rst.on_clicked(reset)
 fig.canvas.mpl_connect('key_press_event', on_key)
 
@@ -684,7 +726,7 @@ fig.canvas.mpl_connect('key_press_event', on_key)
 # START
 # ═══════════════════════════════════════════════════════════════════════════
 log('SYS', 'DOFBOT IK Explorer ready')
-log('SYS', 'HOME [90, 90, 90, 0, 90] -> tool (0, 163.9, 273.2) mm')
+log('SYS', 'HOME -> tool (0, 163.9, 273.2) mm')
 place_bar_values()
 
 if CLI_FK:
