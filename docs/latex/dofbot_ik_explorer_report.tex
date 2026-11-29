@@ -1,0 +1,1595 @@
+\documentclass[11pt,a4paper]{report}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[english]{babel}
+\usepackage[a4paper,top=22mm,bottom=22mm,left=21mm,right=21mm]{geometry}
+\usepackage{amsmath,amssymb,booktabs,array,longtable,tabularx}
+\usepackage{graphicx,float,caption,subcaption}
+\usepackage[dvipsnames]{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,calc,patterns}
+\usepackage{listings}
+\usepackage{fancyhdr}
+\usepackage{titlesec}
+\usepackage{enumitem}
+\usepackage{siunitx}
+\usepackage[most]{tcolorbox}
+\usepackage{hyperref}
+\setlength{\emergencystretch}{1em}
+
+% ── Colours ───────────────────────────────────────────────────────────────
+\definecolor{navy}{HTML}{16324F}
+\definecolor{accent}{HTML}{2D6DA3}
+\definecolor{mirror}{HTML}{B03A2E}
+\definecolor{lightgray}{HTML}{F3F5F7}
+
+\hypersetup{
+  colorlinks=true, linkcolor=navy, citecolor=navy, urlcolor=accent,
+  pdftitle={Derivation and Implementation of Forward and Inverse Kinematics for a 5-DOF Robotic Arm},
+  pdfauthor={Donald Riquelme D. OKE},
+  pdfsubject={Technical report}
+}
+
+% ── Page style ────────────────────────────────────────────────────────────
+\setlength{\headheight}{14pt}
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small dofbot-ik-explorer}
+\fancyhead[R]{\small Forward and Inverse Kinematics -- 5-DOF DOFBOT}
+\fancyfoot[C]{\thepage}
+\renewcommand{\headrulewidth}{0.3pt}
+\fancypagestyle{plain}{\fancyhf{}\fancyfoot[C]{\thepage}\renewcommand{\headrulewidth}{0pt}}
+
+\titleformat{\chapter}[hang]{\normalfont\huge\bfseries\color{navy}}{\thechapter}{14pt}{}
+\titlespacing*{\chapter}{0pt}{0pt}{18pt}
+\titleformat{\section}{\Large\bfseries\color{navy}}{\thesection}{8pt}{}
+\titleformat{\subsection}{\large\bfseries\color{navy}}{\thesubsection}{6pt}{}
+\titleformat{\paragraph}[runin]{\normalfont\bfseries}{}{}{}[.]
+
+\captionsetup{font=small,labelfont=bf}
+\setlist{leftmargin=*,itemsep=2pt}
+
+\lstset{
+  basicstyle=\ttfamily\small, backgroundcolor=\color{lightgray},
+  frame=single, rulecolor=\color{lightgray}, breaklines=true,
+  columns=fullflexible, keepspaces=true, xleftmargin=4pt, xrightmargin=4pt
+}
+
+\newtcolorbox{keybox}[1]{colback=lightgray,colframe=navy,boxrule=0.6pt,
+  arc=2pt,left=6pt,right=6pt,top=4pt,bottom=4pt,
+  fonttitle=\bfseries\small,title={#1}}
+
+% ── Notation ──────────────────────────────────────────────────────────────
+\newcommand{\q}[1]{\ensuremath{\theta'_{#1}}}   % geometric angle
+\newcommand{\Rm}{R_{\mathrm{m4}}}
+\newcommand{\Zm}{Z_{\mathrm{m4}}}
+\DeclareMathOperator{\atan}{arctan2}
+\sisetup{detect-all}
+
+% TikZ styles shared by the geometric figures
+\tikzset{
+  link/.style={line width=1.6pt,navy,line cap=round},
+  tool/.style={line width=1.6pt,accent,line cap=round},
+  joint/.style={circle,fill=white,draw=navy,line width=1pt,inner sep=1.6pt},
+  ext/.style={dashed,gray},
+  ang/.style={-{Latex[length=1.6mm]},thin},
+}
+
+\begin{document}
+
+% ══════════════════════════════════════════════════════════════════════════
+\begin{titlepage}
+\begin{tikzpicture}[remember picture,overlay]
+  \fill[navy] (current page.north west) rectangle ([yshift=-34mm]current page.north east);
+  \fill[navy] (current page.south west) rectangle ([yshift=8mm]current page.south east);
+  \node[text=white,font=\sffamily\bfseries\fontsize{20}{24}\selectfont]
+    at ([yshift=-17mm]current page.north) {dofbot-ik-explorer};
+\end{tikzpicture}
+\vspace*{30mm}
+\begin{center}
+{\sffamily\bfseries\fontsize{26}{32}\selectfont\color{navy} TECHNICAL REPORT\par}
+\vspace{16mm}
+{\fontsize{20}{26}\selectfont
+Derivation and Implementation of\\ Forward and Inverse Kinematics\\ for a 5-DOF Robotic Arm\par}
+\vspace{8mm}
+{\Large Analytical and Numerical Approaches}\\[22mm]
+\rule{0.6\textwidth}{0.6pt}\\[8mm]
+{\large Donald Riquelme D. OKE}\\[3mm]
+{\normalsize 2026}
+\end{center}
+\vfill
+\begin{center}
+\small\color{navy}
+Source code and reproducibility material:\\
+\url{https://github.com/doriqu/dofbot-ik-explorer}
+\end{center}
+\vspace*{6mm}
+\end{titlepage}
+
+% ══════════════════════════════════════════════════════════════════════════
+\pagenumbering{roman}
+\chapter*{Abstract}
+\addcontentsline{toc}{chapter}{Abstract}
+
+This report derives and implements the forward and inverse kinematics of the
+DOFBOT, a 5-DOF serial manipulator, without using the manufacturer's proprietary
+inverse-kinematics library. The only inputs are the robot's URDF file and one
+measured tool length.
+
+A forward-kinematic model is first built from the URDF as a chain of homogeneous
+transformations. Two independent inverse-kinematics solvers are then developed.
+The \emph{analytical} solver is a closed-form geometric solution: it computes the
+base azimuth, the wrist position, the elbow angle (law of cosines) and the
+shoulder angle in the vertical plane of the arm, and converts these geometric
+angles directly into servo commands. A mirror construction extends it to targets
+behind the robot, which the base joint cannot face directly. The \emph{numerical}
+solver iterates on the position Jacobian with damped least squares, Cartesian
+interpolation and random restarts.
+
+On 300 random reachable targets, 161 of them behind the robot, both solvers find
+a solution for every target. The analytical solver has a median residual of
+\SI{0.013}{\milli\metre} (maximum \SI{0.49}{\milli\metre}) and a median time of
+about \SI{1}{\milli\second} per call. The numerical solver's residual is set by its
+convergence tolerance: with the default \SI{10}{\milli\metre} its median residual is
+\SI{7.8}{\milli\metre}, and a tolerance of \SI{0.01}{\milli\metre} brings it down to
+\SI{0.018}{\milli\metre} at a higher computing cost. All residuals measure
+consistency with the kinematic model, not accuracy on the physical arm.
+
+\tableofcontents
+\clearpage
+\pagenumbering{arabic}
+
+% ══════════════════════════════════════════════════════════════════════════
+\chapter{Introduction}
+\label{ch:intro}
+
+\section{Motivation}
+
+\emph{Inverse kinematics} (IK) is the problem of finding the joint commands
+that bring the end of a robotic arm to a requested position. The manufacturer of
+the DOFBOT provides an IK library, but it is a black box: it gives the joint
+angles without explaining how they are obtained, which makes it of little help
+for understanding the arm, checking a result or adapting the method to another
+robot.
+
+This project deliberately bypasses that library. Its aim is to show that the
+complete kinematic chain, forward and inverse, can be derived from first
+principles using only the robot description file (URDF) as input, and to compare
+two classical ways of solving the inverse problem:
+
+\begin{itemize}
+\item an \textbf{analytical solver}, which solves the geometry of the arm in
+  closed form with planar trigonometry: deterministic, exact up to rounding and
+  fast;
+\item a \textbf{numerical solver}, which treats IK as an optimisation problem and
+  converges iteratively using the arm's Jacobian matrix: generic, but approximate
+  and slower.
+\end{itemize}
+
+\section{Objectives}
+
+\begin{enumerate}
+\item Extract the link lengths, joint limits and joint conventions of the arm
+  from its URDF file.
+\item Build a forward-kinematic model that gives the tool position for any set
+  of servo commands.
+\item Implement the two inverse-kinematic solvers independently.
+\item Measure their precision, speed and workspace coverage on the same targets,
+  and state their limitations.
+\end{enumerate}
+
+\section{Scope}
+
+Both solvers are \emph{position} solvers: they place the tool tip at a requested
+point $(X,Y,Z)$ but do not impose the full orientation of the end-effector. The
+analytical solver additionally controls the wrist pitch $\varphi$ (the tool
+angle in the vertical plane of the arm). The fifth joint only rotates the gripper
+about its own axis and is set directly by the user.
+
+All results are model results: an error reported in this document is the
+distance between a target and the forward kinematics of the computed servo
+vector. No measurement was made on the physical robot.
+
+\section{Notation}
+
+Three kinds of angles appear in the report. They must not be confused:
+
+\begin{keybox}{Angle notation used in this report}
+\begin{tabularx}{\linewidth}{@{}l l X@{}}
+$s_i$ & servo command & Command sent to servo $i$, in degrees, as used by the robot.\\
+$q_i$ & internal joint angle & Angle used in the forward-kinematic matrices
+  (Chapter~\ref{ch:fk}) and by the numerical solver (Chapter~\ref{ch:numerical}).
+  It is zero at the HOME position.\\
+$\q{i}$ & geometric angle & Angle read on the planar drawings of the arm, used only
+  by the analytical solver (Chapter~\ref{ch:analytical}).\\
+\end{tabularx}
+\end{keybox}
+
+The link between $s_i$ and $q_i$ is given in Section~\ref{sec:offset}; the link
+between $s_i$ and $\q{i}$ is derived in Section~\ref{sec:conversion}.
+
+\section{Report structure}
+
+Chapter~\ref{ch:robot} describes the robot and extracts its parameters from the
+URDF. Chapter~\ref{ch:fk} builds and validates the forward kinematics.
+Chapter~\ref{ch:analytical} derives the analytical solver step by step, including
+the mirror construction for targets behind the robot. Chapter~\ref{ch:numerical}
+presents the numerical solver. Chapter~\ref{ch:comparison} compares the two
+solvers on the same targets, and Chapter~\ref{ch:conclusion} concludes.
+Appendix~\ref{app:code} maps each part of the report to the source code and
+explains how to reproduce every number.
+
+% ══════════════════════════════════════════════════════════════════════════
+\chapter{Robot and URDF Analysis}
+\label{ch:robot}
+
+\section{Platform overview}
+
+The DOFBOT (Figure~\ref{fig:robot}) is a serial manipulator with five revolute
+joints: base rotation (J1), shoulder (J2), elbow (J3), wrist (J4) and gripper
+rotation (J5). All kinematic parameters below are derived from its URDF file
+(package \texttt{arm\_info}), with no other manufacturer documentation.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.52\textwidth]{figures/dofbot_robot.jpg}
+\caption{The DOFBOT 5-DOF manipulator (manufacturer product image).}
+\label{fig:robot}
+\end{figure}
+
+\section{Link lengths extracted from the URDF}
+
+The lengths $L_1$ to $L_5$ are read directly from the \texttt{origin xyz}
+attributes of the URDF joints. $L_6$, the distance from J5 to the tool tip, is not
+in the URDF and was measured on the robot.
+
+\begin{table}[H]
+\centering
+\caption{Link lengths.}
+\label{tab:links}
+\small
+\begin{tabularx}{\textwidth}{l l l r X}
+\toprule
+Link & URDF joint & \texttt{origin xyz} (m) & Value (mm) & Physical meaning \\
+\midrule
+$L_1$ & joint1 & $(0,\ 0,\ 0.06605)$ & 66.05 & ground $\to$ J1, fixed vertical offset \\
+$L_2$ & joint2 & $(0,\ -3.2\times10^{-4},\ 0.04145)$ & 41.45 & J1 $\to$ J2 (lateral offset neglected) \\
+$L_3$ & joint3 & $(-0.08285,\ 0,\ 0)$ & 82.85 & J2 $\to$ J3 \\
+$L_4$ & joint4 & $(-0.08285,\ 0,\ 0)$ & 82.85 & J3 $\to$ J4 \\
+$L_5$ & joint5 & $(-0.07385,\ -0.001,\ 0)$ & 73.85 & J4 $\to$ J5 (lateral offset neglected) \\
+$L_6$ & -- & -- & 90.00 & J5 $\to$ tool tip (measured) \\
+\midrule
+$L_{56}=L_5+L_6$ & -- & -- & 163.85 & wrist pivot J4 $\to$ tool tip \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+$L_1$ and $L_2$ are vertical offsets: the shoulder J2 is at height
+$L_1+L_2=\SI{107.50}{\milli\metre}$ on the base axis. $L_3$, $L_4$ and $L_{56}$
+form the three-link planar chain that the analytical solver works with.
+
+\section{Neglected URDF parameters}
+
+A few small rotations and lateral offsets of the URDF are not kept in the model.
+Their effect on the tool position is below the resolution of the project.
+
+\begin{table}[H]
+\centering
+\caption{URDF parameters neglected in the kinematic model.}
+\label{tab:neglected}
+\begin{tabular}{llll}
+\toprule
+Parameter & URDF value & Estimated effect & Decision \\
+\midrule
+joint1 roll (\texttt{rpy[0]}) & $-0.0108$ rad ($\approx -0.6^\circ$) & $<\SI{0.5}{\milli\metre}$ & neglected \\
+joint2 $Y$ offset (\texttt{xyz[1]}) & $-3.2\times10^{-4}$ m & $<\SI{0.1}{\milli\metre}$ & neglected \\
+joint4 yaw (\texttt{rpy[2]}) & $0.0083$ rad ($\approx 0.5^\circ$) & $<\SI{0.2}{\milli\metre}$ & neglected \\
+joint5 $Y$ offset (\texttt{xyz[1]}) & $-1.0\times10^{-3}$ m & $<\SI{0.1}{\milli\metre}$ & neglected \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{HOME position and servo offset}
+\label{sec:offset}
+
+In the HOME position the arm stands upright with the tool horizontal, pointing
+towards $+Y$. The servo commands at HOME are
+\[
+\mathrm{HOME} = [90^\circ,\ 90^\circ,\ 90^\circ,\ 0^\circ,\ 90^\circ].
+\]
+The internal joint angles $q_i$ are defined to be zero at HOME. The offset between
+a servo command and the internal angle is therefore the HOME vector itself:
+\[
+\mathrm{OFFSET} = [\pi/2,\ \pi/2,\ \pi/2,\ 0,\ \pi/2]\ \text{rad},
+\qquad
+q_i = s_i\,[\mathrm{rad}] - \mathrm{OFFSET}_i .
+\]
+
+\section{Joint limits}
+
+\begin{table}[H]
+\centering
+\caption{Joint limits, in internal angles and in servo commands.}
+\label{tab:limits}
+\begin{tabular}{llrrr}
+\toprule
+Joint & Role & $q_i$ limits (rad) & $q_i$ limits (deg) & Servo range $s_i$ (deg) \\
+\midrule
+J1 & base     & $[-\pi/2,+\pi/2]$ & $[-90,+90]$ & $[0,180]$ \\
+J2 & shoulder & $[-\pi/2,+\pi/2]$ & $[-90,+90]$ & $[0,180]$ \\
+J3 & elbow    & $[-\pi/2,+\pi/2]$ & $[-90,+90]$ & $[0,180]$ \\
+J4 & wrist    & $[0,+\pi]$        & $[0,+180]$  & $[0,180]$ \\
+J5 & gripper  & $[-\pi/2,+\pi]$   & $[-90,+180]$ & $[0,270]$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The servo ranges of J2, J3 and J4 are all $[0^\circ,180^\circ]$, i.e.\ symmetric
+about $90^\circ$. This property is used by the mirror construction of
+Section~\ref{sec:mirror}.
+
+\section{Parameter summary}
+
+\begin{table}[H]
+\centering
+\caption{Parameters used by both solvers.}
+\label{tab:summary}
+\begin{tabular}{lll}
+\toprule
+Parameter & Value & Unit \\
+\midrule
+$L_1, L_2, L_3, L_4, L_5, L_6$ & 66.05, 41.45, 82.85, 82.85, 73.85, 90.00 & mm \\
+$L_{56}=L_5+L_6$ & 163.85 & mm \\
+OFFSET & $[\pi/2,\ \pi/2,\ \pi/2,\ 0,\ \pi/2]$ & rad \\
+HOME (servo) & $[90,\ 90,\ 90,\ 0,\ 90]$ & deg \\
+Tool position at HOME & $X=0,\ Y=163.85,\ Z=273.20$ & mm \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% ══════════════════════════════════════════════════════════════════════════
+\chapter{Forward Kinematics}
+\label{ch:fk}
+
+\emph{Forward kinematics} (FK) computes the tool position from the joint angles.
+It is the reference model of the project: the numerical solver iterates on it,
+and both solvers use it to check their results.
+
+\section{Kinematic diagram}
+
+Figure~\ref{fig:kindiag} shows the frames attached to the arm in the HOME
+configuration. Frame 0 is attached to the base; each following frame is attached
+to one joint; the last frame is at the tool tip.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.62\textwidth]{figures/kinematic_diagram.jpg}
+\caption{Kinematic diagram in the HOME configuration: frames, link lengths
+$L_1$--$L_6$ and axis orientations.}
+\label{fig:kindiag}
+\end{figure}
+
+\section{Denavit--Hartenberg parameters}
+
+The frames of Figure~\ref{fig:kindiag} follow the Denavit--Hartenberg (DH)
+convention: each transformation from one joint frame to the next is described by
+four numbers, a rotation $\theta_i$ and a translation $d_i$ along the previous
+$z$ axis, then a translation $a_i$ and a rotation $\alpha_i$ along the new $x$
+axis. A fixed vertical translation $L_1$ from the ground to J1, with no joint
+variable, comes before the five joint transformations.
+
+\begin{table}[H]
+\centering
+\caption{DH parameters ($q_i$ is the internal joint angle of Section~\ref{sec:offset}).}
+\label{tab:dh}
+\begin{tabular}{lcccc}
+\toprule
+Transformation & $\theta_i$ (rotation) & $d_i$ (offset) & $\alpha_i$ (twist) & $a_i$ (length) \\
+\midrule
+ground $\to$ J1 (fixed) & 0 & $L_1$ & 0 & 0 \\
+J1 & $q_1+\pi/2$ & $L_2$ & $\pi/2$ & 0 \\
+J2 & $q_2+\pi/2$ & 0 & 0 & $L_3$ \\
+J3 & $q_3$ & 0 & 0 & $L_4$ \\
+J4 & $q_4$ & 0 & $\pi/2$ & 0 \\
+J5 and tool & $q_5$ & $L_5+L_6$ & 0 & 0 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Transformation matrices}
+
+Each row of Table~\ref{tab:dh} gives one $4\times4$ homogeneous transformation
+matrix. The full chain from the ground to the tool tip is
+\[
+T_{06} = T_{01}\,T_{12}\,T_{23}\,T_{34}\,T_{45}\,T_{56}.
+\]
+Below, $C_i=\cos q_i$ and $S_i=\sin q_i$ (capital letters, to avoid any confusion
+with the servo commands $s_i$).
+
+\[
+T_{01}=\begin{bmatrix}1&0&0&0\\0&1&0&0\\0&0&1&L_1\\0&0&0&1\end{bmatrix}
+\ \text{(fixed)},
+\qquad
+T_{12}=\begin{bmatrix}-S_1&0&C_1&0\\C_1&0&S_1&0\\0&1&0&L_2\\0&0&0&1\end{bmatrix}
+\ \text{(J1)},
+\]
+\[
+T_{23}=\begin{bmatrix}-S_2&-C_2&0&-L_3S_2\\C_2&-S_2&0&L_3C_2\\0&0&1&0\\0&0&0&1\end{bmatrix}
+\ \text{(J2)},
+\qquad
+T_{34}=\begin{bmatrix}C_3&-S_3&0&L_4C_3\\S_3&C_3&0&L_4S_3\\0&0&1&0\\0&0&0&1\end{bmatrix}
+\ \text{(J3)},
+\]
+\[
+T_{45}=\begin{bmatrix}C_4&0&S_4&0\\S_4&0&-C_4&0\\0&1&0&0\\0&0&0&1\end{bmatrix}
+\ \text{(J4)},
+\qquad
+T_{56}=\begin{bmatrix}C_5&-S_5&0&0\\S_5&C_5&0&0\\0&0&1&L_5+L_6\\0&0&0&1\end{bmatrix}
+\ \text{(J5 and tool)}.
+\]
+
+The product $T_{06}$ has the form
+\[
+T_{06}=\begin{bmatrix} r_{11}&r_{12}&r_{13}&X\\ r_{21}&r_{22}&r_{23}&Y\\ r_{31}&r_{32}&r_{33}&Z\\ 0&0&0&1\end{bmatrix}.
+\]
+Its last column is the tool-tip position $[X,Y,Z]^\top$; its upper-left
+$3\times3$ block is the orientation of the tool frame. Only the position is used
+for inverse kinematics in this project.
+
+\section{Validation}
+
+The model is checked on configurations whose tool position can be predicted by
+hand.
+
+\begin{table}[H]
+\centering
+\caption{Forward kinematics at characteristic configurations.}
+\label{tab:fkcheck}
+\begin{tabular}{llll}
+\toprule
+Configuration & Servo vector (deg) & FK tool tip $[X,Y,Z]$ (mm) & Expected \\
+\midrule
+HOME & $[90,90,90,0,90]$ & $[0.00,\ 163.85,\ 273.20]$ & tool horizontal towards $+Y$ \\
+Vertical & $[0,90,90,90,90]$ & $[0.00,\ 0.00,\ 437.05]$ & arm fully extended upwards \\
+Negative $X$ & $[180,90,90,0,90]$ & $[-163.85,\ 0.00,\ 273.20]$ & HOME rotated by $90^\circ$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The vertical case gives $Z = L_1+L_2+L_3+L_4+L_{56} = \SI{437.05}{\milli\metre}$,
+as expected. A second, independent check against a planar model of the arm is
+given in Section~\ref{sec:conversion}.
+
+% ══════════════════════════════════════════════════════════════════════════
+\chapter{Analytical Inverse Kinematics}
+\label{ch:analytical}
+
+The analytical solver computes the five servo commands $s_1,\dots,s_5$ from a
+target position $(X,Y,Z)$ and a requested wrist pitch $\varphi$. It works in two
+stages:
+\begin{enumerate}[label=(\roman*)]
+\item \textbf{Geometry.} The geometric angles $\q{i}$ are computed with planar
+  trigonometry in the vertical plane of the arm.
+\item \textbf{Conversion.} The geometric angles are converted directly into servo
+  commands (Section~\ref{sec:conversion}).
+\end{enumerate}
+The matrices of Chapter~\ref{ch:fk} are not used to compute the solution. They
+are used only afterwards, as an independent check: the forward kinematics of the
+computed servo vector must return the requested target
+(Section~\ref{sec:pipeline}).
+
+\section{Geometric angles and sign convention}
+\label{sec:conventions}
+
+Joint J1 turns the whole arm about the vertical axis. Once J1 has turned, links
+$L_3$, $L_4$ and $L_{56}$ move in a vertical plane that contains the J1 axis and
+the target. All geometric angles are read in that plane, with the horizontal
+radial axis $R$ pointing outwards (to the right on the figures) and $Z$ pointing
+up. All angles are positive counter-clockwise.
+
+\begin{table}[H]
+\centering
+\caption{Geometric angles.}
+\label{tab:geomangles}
+\begin{tabular}{llll}
+\toprule
+Angle & Defined as & Measured from & Kind \\
+\midrule
+$\q1$ & azimuth of the target in the $(X,Y)$ plane & $+X$ axis (seen from above) & absolute \\
+$\q2$ & direction of link $L_3$ & horizontal & absolute \\
+$\q3$ & deflection of link $L_4$ & prolongation of $L_3$ & relative \\
+$\q4$ & deflection of the tool $L_{56}$ & prolongation of $L_4$ & relative \\
+$\varphi$ & direction of the tool (wrist pitch) & horizontal, outwards & absolute \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Closure relation}
+Link $L_3$ points at angle $\q2$ from the horizontal. Link $L_4$ is turned by
+$\q3$ from the prolongation of $L_3$, so it points at $\q2+\q3$. The tool is
+turned by $\q4$ from the prolongation of $L_4$, so it points at $\q2+\q3+\q4$. By
+definition this direction is the wrist pitch (Figure~\ref{fig:closure}):
+\begin{equation}
+\varphi = \q2 + \q3 + \q4 .
+\label{eq:closure}
+\end{equation}
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[scale=1.0]
+  \coordinate (J2) at (0,0);
+  \coordinate (J3) at ($(J2)+(30:2.4)$);
+  \coordinate (J4) at ($(J3)+(55:2.4)$);
+  \coordinate (T)  at ($(J4)+(75:2.6)$);
+  % references
+  \draw[ext] (J2) -- ++(0:2.0);
+  \draw[ext] (J3) -- ++(30:1.4);
+  \draw[ext] (J4) -- ++(55:1.4);
+  \draw[ext] (J4) -- ++(0:1.8);
+  % links
+  \draw[link] (J2) -- node[below right=-1pt]{$L_3$} (J3);
+  \draw[link] (J3) -- node[left]{$L_4$} (J4);
+  \draw[tool] (J4) -- node[left]{$L_{56}$} (T);
+  % angles
+  \draw[ang] (J2) ++(0:1.2) arc[start angle=0,end angle=30,radius=1.2] node[midway,right]{$\theta'_2$};
+  \draw[ang] (J3) ++(30:0.9) arc[start angle=30,end angle=55,radius=0.9] node[midway,right]{$\theta'_3$};
+  \draw[ang] (J4) ++(55:0.9) arc[start angle=55,end angle=75,radius=0.9] node[midway,above right=-2pt]{$\theta'_4$};
+  \draw[ang,accent] (J4) ++(0:1.5) arc[start angle=0,end angle=75,radius=1.5] node[pos=0.35,right]{$\varphi$};
+  \node[joint,label=left:$J_2$] at (J2) {};
+  \node[joint,label=below right:$J_3$] at (J3) {};
+  \node[joint,label=left:$J_4$] at (J4) {};
+  \fill[accent] (T) circle (2pt) node[right]{tool tip};
+\end{tikzpicture}
+\caption{Closure relation (illustration with $\theta'_2=30^\circ$,
+$\theta'_3=25^\circ$, $\theta'_4=20^\circ$). $\theta'_2$ is measured from the
+horizontal, $\theta'_3$ and $\theta'_4$ from the prolongation (dashed) of the
+previous link. The tool direction is $\varphi=\theta'_2+\theta'_3+\theta'_4=75^\circ$.}
+\label{fig:closure}
+\end{figure}
+
+\paragraph{Planar model}
+With $R$ the horizontal distance from the J1 axis and the shoulder J2 at height
+$L_1+L_2$, the tool tip is at
+\begin{align}
+R &= L_3\cos\q2 + L_4\cos(\q2+\q3) + L_{56}\cos\varphi, \label{eq:planarR}\\
+Z &= L_1 + L_2 + L_3\sin\q2 + L_4\sin(\q2+\q3) + L_{56}\sin\varphi. \label{eq:planarZ}
+\end{align}
+
+\paragraph{Elbow configurations}
+For a given wrist position there are generally two ways to fold the elbow. With
+the convention above, the sign of $\q3$ tells on which side of the line J2--J4
+(the \emph{chord}) the elbow J3 lies:
+\begin{itemize}
+\item \textbf{elbow up}: J3 above the chord, $L_4$ folds down relative to $L_3$, hence $\q3<0$;
+\item \textbf{elbow down}: J3 below the chord, $L_4$ folds up relative to $L_3$, hence $\q3>0$.
+\end{itemize}
+
+\paragraph{Example: HOME}
+At HOME (Figure~\ref{fig:home}), $L_3$ and $L_4$ are vertical and the tool is
+horizontal. Reading the drawing: $\q2=90^\circ$, $\q3=0^\circ$ (straight elbow)
+and $\q4=-90^\circ$ (the tool is turned clockwise by $90^\circ$ from the
+prolongation of $L_4$). Equation~\eqref{eq:closure} gives $\varphi=90+0-90=0^\circ$:
+a horizontal tool, as expected.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[scale=0.95]
+  \coordinate (J2) at (0,0);
+  \coordinate (J3) at (0,1.9);
+  \coordinate (J4) at (0,3.8);
+  \coordinate (T)  at (3.8,3.8);
+  \draw[ext] (J2) -- ++(1.6,0);
+  \draw[ext] (J4) -- ++(0,1.3);
+  \draw[link] (J2) -- node[left]{$L_3$} (J3);
+  \draw[link] (J3) -- node[left]{$L_4$} (J4);
+  \draw[tool] (J4) -- node[below]{$L_{56}$} (T);
+  \draw[ang] (J2) ++(0:0.8) arc[start angle=0,end angle=90,radius=0.8] node[pos=0.4,right]{$\theta'_2=90^\circ$};
+  \node[right] at ($(J3)+(0.15,0)$) {$\theta'_3=0^\circ$};
+  \draw[ang] (J4) ++(90:0.9) arc[start angle=90,end angle=0,radius=0.9] node[pos=0.4,above right]{$\theta'_4=-90^\circ$};
+  \node[joint,label=left:$J_2$] at (J2) {};
+  \node[joint,label=left:$J_3$] at (J3) {};
+  \node[joint,label=left:$J_4$] at (J4) {};
+  \fill[accent] (T) circle (2pt) node[right]{tool, $\varphi=0^\circ$};
+\end{tikzpicture}
+\caption{Geometric configuration at HOME:
+$\varphi=\theta'_2+\theta'_3+\theta'_4=90^\circ+0^\circ-90^\circ=0^\circ$.}
+\label{fig:home}
+\end{figure}
+
+\section{Direct conversion between geometric angles and servo commands}
+\label{sec:conversion}
+
+Each servo turns at the same rate as the joint it drives, and both increase
+counter-clockwise, so each servo command is the geometric angle plus a constant:
+$s_i=\q{i}+c_i$. One reference configuration is enough to fix each constant.
+
+\begin{table}[H]
+\centering
+\caption{Reference points used to fix the conversion constants.}
+\label{tab:refpoints}
+\small
+\begin{tabular}{lll}
+\toprule
+Joint & Reference points (geometric angle $\leftrightarrow$ servo) & Relation \\
+\midrule
+J1 & azimuth $0^\circ\leftrightarrow0^\circ$, $90^\circ\leftrightarrow90^\circ$ (HOME, arm towards $+Y$), $180^\circ\leftrightarrow180^\circ$ & $s_1=\q1$ \\
+J2 & $\q2=0^\circ\leftrightarrow0^\circ$, $90^\circ\leftrightarrow90^\circ$ (HOME, $L_3$ vertical), $180^\circ\leftrightarrow180^\circ$ & $s_2=\q2$ \\
+J3 & $\q3=-90^\circ\leftrightarrow0^\circ$, $0^\circ\leftrightarrow90^\circ$ (HOME, straight elbow), $+90^\circ\leftrightarrow180^\circ$ & $s_3=90^\circ+\q3$ \\
+J4 & $\q4=-90^\circ\leftrightarrow0^\circ$ (HOME), $0^\circ\leftrightarrow90^\circ$, $+90^\circ\leftrightarrow180^\circ$ & $s_4=90^\circ+\q4$ \\
+J5 & set directly by the user (gripper rotation) & $s_5=\q5$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{keybox}{Conversion geometric $\leftrightarrow$ servo}
+\[
+s_1=\q1,\quad s_2=\q2,\quad s_3=90^\circ+\q3,\quad s_4=90^\circ+\q4,\quad s_5=\q5,
+\]
+\[
+\q2=s_2,\qquad \q3=s_3-90^\circ,\qquad \q4=s_4-90^\circ.
+\]
+J2 needs no constant. For J3 and J4, $90^\circ$ is the servo value when the joint
+is straight ($L_4$ aligned with $L_3$, or the tool aligned with $L_4$).
+\end{keybox}
+
+With servo ranges of $[0^\circ,180^\circ]$ for J1--J4, these relations give
+directly $\q1,\q2\in[0^\circ,180^\circ]$ and $\q3,\q4\in[-90^\circ,+90^\circ]$.
+
+\paragraph{Verification against the forward kinematics}
+The conversion is checked against the DH model of Chapter~\ref{ch:fk} in three
+ways.
+\begin{enumerate}
+\item At the characteristic configurations of Table~\ref{tab:charconf}, the tool
+  position given by the planar model~\eqref{eq:planarR}--\eqref{eq:planarZ} equals
+  the DH forward kinematics.
+\item On \num{20000} random servo vectors within the joint limits, the largest
+  difference between the two models is \SI{2.5e-13}{\milli\metre}, i.e.\ machine
+  precision.
+\item On the same vectors, the pitch of the tool axis given by the DH model equals
+  $\q2+\q3+\q4$ to within \num{8.5e-14} degrees, which confirms the closure
+  relation~\eqref{eq:closure}.
+\end{enumerate}
+
+\begin{table}[H]
+\centering
+\caption{Characteristic configurations: servo vector $\to$ geometric angles $\to$
+tool tip (DH forward kinematics; the planar model gives the same values). Some of
+these rows, such as $s_2=0$ with $Z<0$, are kinematic checks only and are not
+physically reachable because of the table or self-collision.}
+\label{tab:charconf}
+\begin{tabular}{lcccc}
+\toprule
+Case & $s_2, s_3, s_4$ (deg) & $\q2,\q3,\q4$ (deg) & $\varphi$ (deg) & Tool tip $[X,Y,Z]$ (mm) \\
+\midrule
+HOME      & 90, 90, 0   & 90, 0, $-90$   & 0     & $[0,\ 163.85,\ 273.20]$ \\
+$s_2=0$   & 0, 90, 0    & 0, 0, $-90$    & $-90$ & $[0,\ 165.70,\ -56.35]$ \\
+$s_2=180$ & 180, 90, 0  & 180, 0, $-90$  & 90    & $[0,\ -165.70,\ 271.35]$ \\
+$s_3=0$   & 90, 0, 0    & 90, $-90$, $-90$ & $-90$ & $[0,\ 82.85,\ 26.50]$ \\
+$s_3=180$ & 90, 180, 0  & 90, 90, $-90$  & 90    & $[0,\ -82.85,\ 354.20]$ \\
+$s_4=90$  & 90, 90, 90  & 90, 0, 0       & 90    & $[0,\ 0,\ 437.05]$ \\
+$s_4=180$ & 90, 90, 180 & 90, 0, 90      & 180   & $[0,\ -163.85,\ 273.20]$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Step 1: base azimuth (J1)}
+
+J1 turns the arm towards the target in the horizontal $(X,Y)$ plane. Its
+geometric angle equals its servo command:
+\begin{equation}
+s_1=\q1=\atan(Y,X).
+\label{eq:azimuth}
+\end{equation}
+This value lies inside the servo range $[0^\circ,180^\circ]$ only if $Y\geq0$. For
+$Y<0$ the azimuth is negative and out of range; that case is handled by the
+mirror method of Section~\ref{sec:mirror}. For a target on the J1 axis
+($X=Y=0$) the azimuth is undefined and any value is valid; the implementation
+uses $0^\circ$.
+
+\section{Step 2: wrist pivot position}
+
+The tool is a rigid segment of length $L_{56}$ with direction $\varphi$. The wrist
+pivot J4 is therefore the target minus the tool. In the vertical plane of the
+arm, measured from the shoulder J2:
+\begin{align}
+R &= \sqrt{X^2+Y^2}, \\
+\Rm &= R - L_{56}\cos\varphi, \label{eq:Rm4}\\
+\Zm &= Z - L_{56}\sin\varphi - L_1 - L_2, \label{eq:Zm4}\\
+d &= \sqrt{\Rm^2+\Zm^2}.
+\end{align}
+$d$ is the length of the chord J2--J4. Links $L_3$ and $L_4$ can span it only if
+\begin{equation}
+|L_3-L_4| \le d \le L_3+L_4 .
+\label{eq:reach}
+\end{equation}
+Since $L_3=L_4=\SI{82.85}{\milli\metre}$, the lower bound is 0 and the condition
+reduces to $d\le\SI{165.70}{\milli\metre}$. The implementation accepts up to
+\SI{0.5}{\milli\metre} beyond this bound (the cosine computed in Step~3 is then
+clipped to 1) and relies on the final forward-kinematics check
+(Section~\ref{sec:pipeline}) to reject any inaccurate result.
+
+\section{Step 3: elbow angle (J3), law of cosines}
+
+Figure~\ref{fig:elbow} shows the triangle J2--J3--J4. Its sides are $L_3$, $L_4$
+and the chord $d$. The law of cosines (also called Al-Kashi's theorem) gives the
+interior angle $\gamma$ at J3:
+\[
+d^2 = L_3^2 + L_4^2 - 2L_3L_4\cos\gamma .
+\]
+The joint angle $\q3$ is not $\gamma$ but the deflection of $L_4$ from the
+prolongation of $L_3$, which is the supplement of $\gamma$:
+\[
+|\q3| = 180^\circ-\gamma \quad\Longrightarrow\quad \cos\q3 = -\cos\gamma .
+\]
+Substituting gives the elbow formula:
+\begin{equation}
+\cos\q3 = \frac{d^2-L_3^2-L_4^2}{2L_3L_4} = \frac{\Rm^2+\Zm^2-L_3^2-L_4^2}{2L_3L_4}.
+\label{eq:cos3}
+\end{equation}
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[scale=1.15]
+  \coordinate (J2) at (0,0);
+  \coordinate (J3) at ($(J2)+(15:2.6)$);
+  \coordinate (J4) at ($(J3)+(80:2.6)$);
+  \draw[ext] (J3) -- ++(15:1.5);
+  \draw[densely dotted,thick] (J2) -- node[above left]{$d$} (J4);
+  \draw[link] (J2) -- node[below]{$L_3$} (J3);
+  \draw[link] (J3) -- node[right]{$L_4$} (J4);
+  \draw[ang] (J3) ++(15:0.75) arc[start angle=15,end angle=80,radius=0.75] node[pos=0.5,right]{$\theta'_3$};
+  \draw (J3) ++(80:0.45) arc[start angle=80,end angle=195,radius=0.45];
+  \node at ($(J3)+(135:0.75)$) {$\gamma$};
+  \node[joint,label=left:$J_2$] at (J2) {};
+  \node[joint,label=below:$J_3$] at (J3) {};
+  \node[joint,label=above:$J_4$] at (J4) {};
+\end{tikzpicture}
+\caption{Triangle J2--J3--J4 (elbow down, $\theta'_3>0$). The law of cosines gives
+the interior angle $\gamma$ at J3; the joint angle is the deflection
+$\theta'_3=180^\circ-\gamma$ between the prolongation of $L_3$ (dashed) and $L_4$.}
+\label{fig:elbow}
+\end{figure}
+
+The sign of $\sin\q3$ selects the elbow configuration
+(Section~\ref{sec:conventions}):
+\begin{equation}
+\sin\q3 = \pm\sqrt{1-\cos^2\q3},\qquad \q3=\atan(\sin\q3,\cos\q3),
+\label{eq:sin3}
+\end{equation}
+with $\sin\q3<0$ for the elbow up and $\sin\q3>0$ for the elbow down. The servo
+command follows from Section~\ref{sec:conversion}:
+\begin{equation}
+s_3 = 90^\circ+\q3,\qquad \text{admissible if } |\q3|\le90^\circ.
+\end{equation}
+
+\section{Step 4: shoulder angle (J2)}
+
+Two angles locate $L_3$ with respect to the chord J2--J4 (Figure~\ref{fig:shoulder}):
+$\alpha$, the direction of the chord from the horizontal, and $\beta$, the angle
+between $L_3$ and the chord.
+
+\paragraph{Angle $\alpha$}
+It follows directly from the wrist position:
+\[
+\alpha = \atan(\Zm,\Rm).
+\]
+
+\paragraph{Angle $\beta$}
+Express J4 in a frame whose $x$ axis lies along $L_3$. Link $L_4$ is turned by
+$\q3$ with respect to $L_3$, so in that frame
+\[
+J_4 = \big(L_3+L_4\cos\q3,\ L_4\sin\q3\big) = (A,B),
+\qquad A=L_3+L_4\cos\q3,\quad B=L_4\sin\q3 .
+\]
+The chord therefore makes the angle
+\[
+\beta=\atan(B,A)
+\]
+with $L_3$, measured counter-clockwise. Because $B$ has the sign of $\q3$, $\beta$
+is negative for the elbow up and positive for the elbow down.
+
+\paragraph{Direction of $L_3$}
+The chord is the direction of $L_3$ turned by $\beta$, hence $\alpha=\q2+\beta$:
+\begin{equation}
+\q2 = \alpha-\beta = \atan(\Zm,\Rm) - \atan(B,A).
+\label{eq:theta2}
+\end{equation}
+Figure~\ref{fig:shoulder} shows the two cases. With $|\beta|$ the size of the angle
+drawn between the chord and $L_3$:
+\begin{itemize}
+\item elbow up ($\q3<0$, $\beta<0$): $L_3$ lies above the chord, so $\q2=\alpha+|\beta|$;
+\item elbow down ($\q3>0$, $\beta>0$): $L_3$ lies below the chord, so $\q2=\alpha-|\beta|$.
+\end{itemize}
+Equation~\eqref{eq:theta2} covers both cases at once because $\beta$ is signed.
+
+\begin{figure}[H]
+\centering
+\begin{subfigure}{0.48\textwidth}
+\centering
+\begin{tikzpicture}[scale=0.95]
+  \coordinate (J2) at (0,0);
+  \coordinate (J3) at ($(J2)+(75:2.4)$);
+  \coordinate (J4) at ($(J3)+(25:2.4)$);
+  \draw[ext] (J2) -- ++(3.4,0);
+  \draw[densely dotted,thick] (J2) -- (J4);
+  \draw[link] (J2) -- node[pos=0.6,left=2pt]{$L_3$} (J3);
+  \draw[link] (J3) -- node[above]{$L_4$} (J4);
+  \draw[ang] (J2) ++(0:0.9) arc[start angle=0,end angle=50,radius=0.9];
+  \node at ($(J2)+(24:1.15)$) {$\alpha$};
+  \draw[thin,mirror] (J2) ++(50:0.9) arc[start angle=50,end angle=75,radius=0.9];
+  \node[mirror] at ($(J2)+(63:1.3)$) {\small$|\beta|$};
+  \draw[ang] (J2) ++(0:2.0) arc[start angle=0,end angle=75,radius=2.0];
+  \node at ($(J2)+(30:2.35)$) {$\theta'_2$};
+  \node[joint,label=left:$J_2$] at (J2) {};
+  \node[joint,label=above left:$J_3$] at (J3) {};
+  \node[joint,label=right:$J_4$] at (J4) {};
+\end{tikzpicture}
+\caption{Elbow up: $\theta'_2=\alpha+|\beta|$.}
+\end{subfigure}
+\hfill
+\begin{subfigure}{0.48\textwidth}
+\centering
+\begin{tikzpicture}[scale=0.95]
+  \coordinate (J2) at (0,0);
+  \coordinate (J3) at ($(J2)+(25:2.4)$);
+  \coordinate (J4) at ($(J3)+(75:2.4)$);
+  \draw[ext] (J2) -- ++(3.4,0);
+  \draw[densely dotted,thick] (J2) -- (J4);
+  \draw[link] (J2) -- node[pos=0.88,below right=0pt]{$L_3$} (J3);
+  \draw[link] (J3) -- node[right]{$L_4$} (J4);
+  \draw[ang] (J2) ++(0:0.9) arc[start angle=0,end angle=25,radius=0.9];
+  \node at ($(J2)+(9:1.3)$) {$\theta'_2$};
+  \draw[thin,mirror] (J2) ++(25:0.9) arc[start angle=25,end angle=50,radius=0.9];
+  \node[mirror] at ($(J2)+(38:1.2)$) {\small$\beta$};
+  \draw[ang] (J2) ++(0:1.5) arc[start angle=0,end angle=50,radius=1.5];
+  \node at ($(J2)+(45:1.8)$) {$\alpha$};
+  \node[joint,label=left:$J_2$] at (J2) {};
+  \node[joint,label=right:$J_3$] at (J3) {};
+  \node[joint,label=above:$J_4$] at (J4) {};
+\end{tikzpicture}
+\caption{Elbow down: $\theta'_2=\alpha-\beta$.}
+\end{subfigure}
+\caption{Shoulder angle. $\alpha$ is the direction of the chord J2--J4 (dotted)
+from the horizontal (dashed), $\beta$ the signed angle from $L_3$ to the chord,
+and $\theta'_2$ the direction of $L_3$. Both configurations reach the same wrist
+position J4.}
+\label{fig:shoulder}
+\end{figure}
+
+\paragraph{Algebraic proof}
+Writing points of the plane as complex numbers,
+$J_4 = L_3e^{i\q2}+L_4e^{i(\q2+\q3)} = e^{i\q2}(A+iB)$, so
+$\arg J_4=\alpha=\q2+\arg(A+iB)=\q2+\beta$, i.e.\ $\q2=\alpha-\beta$. This holds for
+both elbow configurations because $B$ changes sign with $\q3$.
+
+The servo command needs no constant (Section~\ref{sec:conversion}):
+\begin{equation}
+s_2=\q2,\qquad \text{admissible if } 0^\circ\le\q2\le180^\circ.
+\end{equation}
+
+\section{Step 5: wrist (J4) and gripper (J5)}
+
+The wrist pitch $\varphi$ is imposed, so $\q4$ follows from the closure
+relation~\eqref{eq:closure}:
+\begin{equation}
+\q4=\varphi-\q2-\q3,\qquad s_4=90^\circ+\q4 .
+\end{equation}
+J5 rotates the gripper about the tool axis and does not move the tool tip. It is
+set directly by the user:
+\begin{equation}
+s_5=\q5\quad\text{(user-defined)},\qquad 0^\circ\le s_5\le270^\circ.
+\end{equation}
+
+\section{Summary of the direct solution}
+
+\begin{keybox}{Analytical IK, direct solution (target with $Y\ge0$)}
+\textbf{Inputs:} $X,Y,Z$ (mm), $\varphi$ (deg), $s_5$ (deg), elbow choice (up or down).
+\begin{enumerate}
+\item $\q1=\atan(Y,X)$.
+\item $R=\sqrt{X^2+Y^2}$,\ \ $\Rm=R-L_{56}\cos\varphi$,\ \ $\Zm=Z-L_{56}\sin\varphi-L_1-L_2$,\ \ $d=\sqrt{\Rm^2+\Zm^2}$; check $d\le L_3+L_4$.
+\item $\cos\q3=\dfrac{d^2-L_3^2-L_4^2}{2L_3L_4}$,\ \ $\sin\q3=\pm\sqrt{1-\cos^2\q3}$ ($-$ elbow up, $+$ elbow down),\ \ $\q3=\atan(\sin\q3,\cos\q3)$.
+\item $A=L_3+L_4\cos\q3$,\ \ $B=L_4\sin\q3$,\ \ $\q2=\atan(\Zm,\Rm)-\atan(B,A)$.
+\item $\q4=\varphi-\q2-\q3$.
+\item $s_1=\q1$,\ \ $s_2=\q2$,\ \ $s_3=90^\circ+\q3$,\ \ $s_4=90^\circ+\q4$,\ \ $s_5$ as given.
+\item Check every $s_i$ against its servo range, then check the forward kinematics (error $\le\SI{1}{\milli\metre}$).
+\end{enumerate}
+\end{keybox}
+
+\subsection*{Worked example}
+
+Target $(X,Y,Z)=(100,150,300)$ mm with $\varphi=10^\circ$.
+
+\begin{table}[H]
+\centering
+\caption{Worked example, common quantities.}
+\begin{tabular}{ll}
+\toprule
+Quantity & Value \\
+\midrule
+$\q1=\atan(150,100)$ & $56.31^\circ$ \\
+$R=\sqrt{100^2+150^2}$ & \SI{180.28}{\milli\metre} \\
+$\Rm=180.28-163.85\cos10^\circ$ & \SI{18.92}{\milli\metre} \\
+$\Zm=300-163.85\sin10^\circ-66.05-41.45$ & \SI{164.05}{\milli\metre} \\
+$d=\sqrt{\Rm^2+\Zm^2}$ & \SI{165.13}{\milli\metre} ($\le165.70$, reachable) \\
+$\cos\q3$ & 0.98638 \\
+$\alpha=\atan(\Zm,\Rm)$ & $83.42^\circ$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[H]
+\centering
+\caption{Worked example, the two elbow configurations.}
+\begin{tabular}{lcc}
+\toprule
+ & Elbow down ($\q3>0$) & Elbow up ($\q3<0$) \\
+\midrule
+$\q3$ & $+9.467^\circ$ & $-9.467^\circ$ \\
+$A,\ B$ & $164.57,\ +13.63$ & $164.57,\ -13.63$ \\
+$\beta=\atan(B,A)$ & $+4.73^\circ$ & $-4.73^\circ$ \\
+$\q2=\alpha-\beta$ & $78.69^\circ$ & $88.16^\circ$ \\
+$\q4=\varphi-\q2-\q3$ & $-78.16^\circ$ & $-68.69^\circ$ \\
+Servos $[s_1,\dots,s_5]$ & $[56.31,\ 78.69,\ 99.47,\ 11.84,\ 90]$ & $[56.31,\ 88.16,\ 80.53,\ 21.31,\ 90]$ \\
+FK check $[X,Y,Z]$ & $[100.00,\ 150.00,\ 300.00]$ & $[100.00,\ 150.00,\ 300.00]$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Both configurations reach the target (residual below \SI{0.01}{\milli\metre},
+due to the rounding of the servo commands to $0.01^\circ$). The implementation
+tries the elbow-down configuration first.
+
+\section{Mirror configuration for targets behind the robot ($Y<0$)}
+\label{sec:mirror}
+
+\subsection{The problem}
+
+The servo range of J1 is $[0^\circ,180^\circ]$, so the azimuth
+$\q1=\atan(Y,X)$ can only face the half-space $Y\ge0$. For a target with $Y<0$
+the azimuth is negative and Step~1 has no valid solution: turning the base alone
+cannot point the arm towards the back of the robot.
+
+\subsection{Key observation}
+
+J1 only chooses the vertical plane in which the arm moves. Inside that plane, a
+point can be on either side of the J1 axis; we describe it with a signed radial
+coordinate $\rho$. Because the servo range of J2 is $[0^\circ,180^\circ]$ and not
+$[0^\circ,90^\circ]$, link $L_3$ can lean to both sides of the vertical, so the
+arm can reach points on both sides of the axis within the same plane.
+
+A target with $Y<0$ lies in the vertical plane of azimuth
+\[
+\bar\psi=\atan(-Y,-X)\in(0^\circ,180^\circ],
+\]
+which J1 can reach, but on the \emph{other} side of the axis ($\rho=-R$). The arm
+configuration that reaches it is the mirror image of the configuration that
+reaches the opposite target $(-X,-Y,Z)$, which sits at $\rho=+R$ in the same plane
+(Figure~\ref{fig:mirror}).
+
+\subsection{Derivation of the mirror rule}
+
+The shoulder J2 lies on the J1 axis and the links stay in the vertical plane, so
+a reflection about the vertical line through J2 maps any valid arm configuration
+to another valid one. Under this reflection, a link direction $\vartheta$
+(measured from the horizontal) becomes $180^\circ-\vartheta$, and every rotation
+changes sense. Applied to the angles of Section~\ref{sec:conventions}:
+\begin{align}
+\q2 &\longrightarrow 180^\circ-\q2 && \text{(absolute direction of } L_3\text{)}\\
+\q3 &\longrightarrow -\q3 && \text{(relative deflection, sense reversed)}\\
+\q4 &\longrightarrow -\q4 && \text{(relative deflection, sense reversed)}\\
+\varphi_{\text{plane}} &\longrightarrow 180^\circ-\varphi_{\text{plane}} && \text{(direction of the tool in the plane)}
+\end{align}
+The closure relation is preserved:
+$(180^\circ-\q2)+(-\q3)+(-\q4)=180^\circ-\varphi_{\text{plane}}$. Converting with
+Section~\ref{sec:conversion}:
+\begin{align*}
+s_2^{\text{mir}} &= 180^\circ-\q2 = 180^\circ-s_2,\\
+s_3^{\text{mir}} &= 90^\circ-\q3 = 180^\circ-s_3,\\
+s_4^{\text{mir}} &= 90^\circ-\q4 = 180^\circ-s_4.
+\end{align*}
+On the servo commands, the mirror is therefore the simple rule
+\begin{equation}
+s_i^{\text{mir}} = 180^\circ - s_i\qquad (i=2,3,4),
+\label{eq:mirror}
+\end{equation}
+with J1 pointing to the plane of the opposite target and J5 unchanged.
+
+\begin{keybox}{Mirror algorithm (target $(X,Y,Z)$ with $Y<0$, wrist pitch $\varphi$)}
+\begin{enumerate}
+\item Solve the direct problem, with the pitch fallback of
+  Section~\ref{sec:pipeline}, for the opposite target $(-X,-Y,Z)$. It has the same
+  radius $R$ and height $Z$, and an azimuth in $[0^\circ,180^\circ]$. This gives
+  servos $s'_1,\dots,s'_5$.
+\item $s_1=\atan(-Y,-X)$, the plane of the opposite target (allowed since $-Y>0$).
+\item $s_2=180^\circ-s'_2$,\quad $s_3=180^\circ-s'_3$,\quad $s_4=180^\circ-s'_4$,\quad $s_5=s'_5$.
+\item Check the forward kinematics on the real target $(X,Y,Z)$.
+\end{enumerate}
+\end{keybox}
+
+\begin{figure}[H]
+\centering
+\begin{subfigure}{0.40\textwidth}
+\centering
+\begin{tikzpicture}[scale=0.85]
+  \fill[pattern=north east lines,pattern color=gray!40] (-2.6,-2.4) rectangle (2.6,0);
+  \draw[-{Latex}] (-2.7,0) -- (2.8,0) node[right]{$X$};
+  \draw[-{Latex}] (0,-2.5) -- (0,2.7) node[above]{$Y$};
+  \node[font=\small,anchor=east,align=right] at (2.6,2.1) {$Y\ge0$:\\J1 range};
+  \node[font=\small,anchor=west,fill=white,inner sep=1pt] at (-2.55,-2.1) {$Y<0$: out of range};
+  \draw[accent,thick] (0,0) -- (-1.6,1.6);
+  \fill[accent] (-1.6,1.6) circle (2pt) node[above]{$(-X,-Y)$};
+  \draw[mirror,thick,dashed] (0,0) -- (1.6,-1.6);
+  \fill[mirror] (1.6,-1.6) circle (2pt) node[right]{target $(X,Y)$};
+  \draw[ang] (0.7,0) arc[start angle=0,end angle=135,radius=0.7];
+  \node at (0.45,0.85) {$\bar\psi$};
+\end{tikzpicture}
+\caption{Top view.}
+\end{subfigure}
+\hfill
+\begin{subfigure}{0.56\textwidth}
+\centering
+\begin{tikzpicture}[scale=0.9]
+  % base and J1 axis
+  \fill[gray!25] (-0.6,-2.15) rectangle (0.6,-1.95);
+  \draw[gray,thick] (0,-1.95) -- (0,0);
+  \draw[ext] (0,-2.3) -- (0,4.2) node[above,black]{J1 axis};
+  \draw[-{Latex}] (-4.2,-2.15) -- (4.3,-2.15) node[right]{$\rho$};
+  % opposite-target arm (blue, rho = +R): directions 101.13, 92.73, 10 deg
+  \coordinate (J2) at (0,0);
+  \coordinate (A3) at ($(J2)+(101.13:1.66)$);
+  \coordinate (A4) at ($(A3)+(92.73:1.66)$);
+  \coordinate (AT) at ($(A4)+(10:3.28)$);
+  \draw[link,accent] (J2) -- (A3) -- (A4);
+  \draw[tool] (A4) -- (AT);
+  \fill[accent] (AT) circle (2pt) node[right]{$\rho=+R$};
+  % mirrored arm (red, rho = -R): directions 78.87, 87.27, 170 deg
+  \coordinate (B3) at ($(J2)+(78.87:1.66)$);
+  \coordinate (B4) at ($(B3)+(87.27:1.66)$);
+  \coordinate (BT) at ($(B4)+(170:3.28)$);
+  \draw[line width=1.6pt,mirror,dashed] (J2) -- (B3) -- (B4) -- (BT);
+  \fill[mirror] (BT) circle (2pt) node[left]{$\rho=-R$};
+  \foreach \p in {A3,A4,B3,B4} \fill[black] (\p) circle (1.3pt);
+  \node[joint,label={[font=\small]below right:$J_2$}] at (J2) {};
+  \node[font=\small,align=center] at (0,-2.7) {reflection about the J1 axis:\ $s_i\to180^\circ-s_i$, $i=2,3,4$};
+\end{tikzpicture}
+\caption{Vertical plane of azimuth $\bar\psi$.}
+\end{subfigure}
+\caption{Mirror configuration. (a) The real target (red) has $Y<0$, outside the
+J1 range; the opposite point $(-X,-Y)$ (blue) is in the allowed half-plane at
+azimuth $\bar\psi$. (b) In that vertical plane, the arm that reaches the opposite
+target (solid blue, $\rho=+R$) is reflected about the J1 axis (dashed red) and
+reaches the real target on the other side ($\rho=-R$). Drawn to scale for the
+worked example of Section~\ref{sec:mirrorex}.}
+\label{fig:mirror}
+\end{figure}
+
+\subsection{Properties}
+
+\begin{itemize}
+\item \textbf{Joint limits are preserved.} The servo ranges of J2, J3 and J4 are
+  $[0^\circ,180^\circ]$, symmetric about $90^\circ$, so
+  $s_i\in[0^\circ,180^\circ]\Rightarrow180^\circ-s_i\in[0^\circ,180^\circ]$. A
+  feasible solution for the opposite target always gives a feasible mirrored
+  solution.
+\item \textbf{The wrist pitch is preserved.} $\varphi$ is measured outwards, i.e.\
+  relative to the direction in which the target lies. The mirrored arm has
+  $\varphi_{\text{plane}}=180^\circ-\varphi$, which is the same pitch $\varphi$
+  seen from the real target's side.
+\item \textbf{Accuracy.} The mirror itself is exact for the geometric model. The
+  mirrored solution inherits the rounding of the servo commands and the
+  \SI{1}{\milli\metre} acceptance threshold of the direct solution. On the 161
+  targets behind the robot in the benchmark of Chapter~\ref{ch:comparison}, the
+  largest residual is \SI{0.45}{\milli\metre}.
+\item \textbf{Equivalent view.} Solving the planar problem directly with the signed
+  coordinate $\rho=-R$ (and $\varphi_{\text{plane}}=180^\circ-\varphi$) gives the
+  same servo values; rule~\eqref{eq:mirror} is a shortcut that avoids handling this
+  extra case in the equations.
+\item \textbf{Assumption.} The symmetry is exact only if J2 lies on the J1 axis.
+  The \SI{0.3}{\milli\metre} lateral offset neglected in Table~\ref{tab:neglected}
+  is the only departure from this assumption.
+\end{itemize}
+
+\subsection{Worked example}
+\label{sec:mirrorex}
+
+Target $(100,-100,300)$ mm with $\varphi=0^\circ$. Since $Y<0$, there is no direct
+solution and the mirror is used.
+\begin{enumerate}
+\item Opposite target $(-100,100,300)$. With $\varphi=0^\circ$ no valid solution
+  exists; the pitch fallback (Section~\ref{sec:pipeline}) gives $\varphi=10^\circ$
+  and the servos $[135,\ 101.13,\ 81.60,\ 7.27,\ 90]$, i.e.\ $\q2=101.13^\circ$,
+  $\q3=-8.40^\circ$, $\q4=-82.73^\circ$ (check: $101.13-8.40-82.73=10.00$).
+\item $s_1=\atan(100,-100)=135^\circ$.
+\item $s_2=180-101.13=78.87^\circ$, $s_3=180-81.60=98.40^\circ$,
+  $s_4=180-7.27=172.73^\circ$. In geometric angles: $\q2=78.87^\circ$,
+  $\q3=+8.40^\circ$, $\q4=+82.73^\circ$, so $\varphi_{\text{plane}}=170^\circ=180^\circ-10^\circ$.
+\item Forward kinematics of $[135,\ 78.87,\ 98.40,\ 172.73,\ 90]$:
+  $(100.00,\ -100.00,\ 300.00)$, error below \SI{0.001}{\milli\metre}.
+\end{enumerate}
+A simpler case is the mirror of HOME, $(0,-163.85,273.20)$: the result is
+$[90,\ 90,\ 90,\ 180,\ 90]$. J2 and J3 are as at HOME and J4 has turned to
+$180^\circ$ ($\q4=+90^\circ$), so the tool points towards $-Y$.
+
+\section{Automatic pitch fallback and full pipeline}
+\label{sec:pipeline}
+
+For some targets the requested pitch $\varphi$ cannot be reached (the wrist would
+be out of reach, or a servo out of range). The solver then searches
+$\varphi\pm5^\circ,\ \varphi\pm10^\circ,\ \dots$ up to $\pm180^\circ$, trying both
+elbow configurations at each value (elbow down first). It returns the first valid
+candidate together with the pitch actually used. The full procedure is:
+\begin{enumerate}
+\item direct solution, with the pitch fallback;
+\item if none is found, mirror solution (Section~\ref{sec:mirror}), which applies
+  the same pitch fallback to the opposite target.
+\end{enumerate}
+Every candidate must pass two tests: the servo ranges of Table~\ref{tab:limits},
+and a forward-kinematics check with the DH model of Chapter~\ref{ch:fk}. A
+candidate whose tool position is more than \SI{1}{\milli\metre} from the target
+is rejected. The servo commands are rounded to $0.01^\circ$ before being returned.
+
+The search tries at most 73 pitch values $\times$ 2 elbows $\times$ 2 (direct and
+mirror), i.e.\ 292 closed-form evaluations, so its cost is bounded.
+
+\section{Validation}
+\label{sec:anavalid}
+
+The solver is run on a suite of 16 targets (4 base cases, 6 general points and
+6 targets with $Y<0$). All 16 pass, with a largest forward-kinematics error of
+\SI{0.034}{\milli\metre}. Representative cases:
+
+\begin{table}[H]
+\centering
+\caption{Analytical solver, representative results ($\varphi_{\text{in}}$:
+requested pitch, $\varphi_{\text{out}}$: pitch used).}
+\label{tab:anaresults}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lrrlll}
+\toprule
+Target $[X,Y,Z]$ (mm) & $\varphi_{\text{in}}$ & $\varphi_{\text{out}}$ & Servos $[s_1,\dots,s_5]$ (deg) & Method & FK error (mm) \\
+\midrule
+$[0,\ 163.85,\ 273.20]$ & 0 & 0 & $[90,\ 90,\ 90,\ 0,\ 90]$ & direct & 0.000 \\
+$[0,\ 0,\ 437.05]$ & 90 & 90 & $[0,\ 90,\ 90,\ 90,\ 90]$ & direct & 0.000 \\
+$[-163.85,\ 0,\ 273.20]$ & 0 & 0 & $[180,\ 90,\ 90,\ 0,\ 90]$ & direct & 0.000 \\
+$[100,\ 150,\ 300]$ & 10 & 10 & $[56.31,\ 78.69,\ 99.47,\ 11.84,\ 90]$ & direct & 0.008 \\
+$[100,\ 0,\ 350]$ & 45 & 45 & $[0,\ 136.76,\ 10.75,\ 77.49,\ 90]$ & direct & 0.007 \\
+$[0,\ -163.85,\ 273.20]$ & 0 & 0 & $[90,\ 90,\ 90,\ 180,\ 90]$ & mirror & 0.000 \\
+$[0,\ -150,\ 280]$ & 15 & 15 & $[90,\ 48.24,\ 166.25,\ 130.51,\ 90]$ & mirror & 0.005 \\
+$[100,\ -100,\ 300]$ & 0 & 10 & $[135,\ 78.87,\ 98.40,\ 172.73,\ 90]$ & mirror + fallback & 0.000 \\
+$[50,\ -120,\ 300]$ & 10 & 15 & $[112.62,\ 56.52,\ 135.64,\ 152.85,\ 90]$ & mirror + fallback & 0.034 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Errors of a few hundredths of a millimetre come from rounding the servo
+commands to $0.01^\circ$: a rounding error of $0.005^\circ$ on a lever arm of about
+\SI{300}{\milli\metre} moves the tool tip by about \SI{0.03}{\milli\metre}.
+
+% ══════════════════════════════════════════════════════════════════════════
+\chapter{Numerical Inverse Kinematics}
+\label{ch:numerical}
+
+The numerical solver treats inverse kinematics as an iterative optimisation
+problem. Starting from an initial joint configuration, it repeatedly corrects the
+joint angles using the Jacobian matrix of the arm until the tool tip is close
+enough to the target. Unlike the analytical solver, it needs no geometric
+derivation specific to this arm: only the forward kinematics of
+Chapter~\ref{ch:fk}. It works on the internal joint angles $q_i$.
+
+\section{Algorithm parameters}
+
+\begin{table}[H]
+\centering
+\caption{Default parameters of the numerical solver.}
+\label{tab:numparams}
+\begin{tabular}{llrl}
+\toprule
+Parameter & Symbol & Value & Role \\
+\midrule
+Convergence tolerance & TOL & \SI{10}{\milli\metre} & iteration stops when $\|e\|<$ TOL \\
+Step size & $\alpha$ & 0.5 & scales each joint update \\
+Maximum iterations & MAX\_ITER & 1000 & iteration limit per attempt \\
+Maximum damping & $\lambda_{\max}$ & 0.05 & upper bound of the damping coefficient \\
+Singularity threshold & $\varepsilon$ & 0.01 & manipulability below which damping is used \\
+Cartesian sub-steps & N\_SUBSTEPS & 20 & intermediate targets between start and goal \\
+Random restarts & N\_RESTARTS & 5 & extra random starting configurations \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Position Jacobian}
+
+The Jacobian $J\in\mathbb{R}^{3\times5}$ relates small joint motions to small
+tool-tip motions: $\delta p \approx J\,\delta q$. Only its three translational rows
+are used, because the solver controls position only.
+
+For a revolute joint $i$ with axis $z_i$ and origin $p_i$ (both expressed in the
+base frame), the $i$-th column of the Jacobian is
+\[
+J_{[:,i]} = z_i \times (p_e - p_i),
+\]
+where $p_e$ is the tool-tip position and $\times$ the cross product. $z_i$ and
+$p_i$ are read from the intermediate matrices $T_{0i}$ of the forward kinematics:
+\begin{lstlisting}[language=Python]
+for i, T in enumerate([T01, T02, T03, T04, T05]):
+    z_i = T[:3, 2]                      # axis of joint i in base frame
+    p_i = T[:3, 3]                      # origin of joint i in base frame
+    J[:, i] = np.cross(z_i, p_e - p_i)
+\end{lstlisting}
+
+\section{Damped least-squares update}
+
+Let $e=[X,Y,Z]_{\text{target}}-\mathrm{FK}(q)$ be the position error. The
+standard pseudo-inverse $J^\top(JJ^\top)^{-1}$ becomes numerically unstable near
+singular configurations, where $\det(JJ^\top)\to0$. The damped least-squares (DLS)
+method adds a damping term $\lambda^2I$ to keep the inversion well conditioned:
+\begin{align*}
+J_{\text{DLS}} &= J^\top\left(JJ^\top+\lambda^2I\right)^{-1},\\
+\Delta q &= \alpha\,J_{\text{DLS}}\,e,\\
+q &\leftarrow \operatorname{clip}\left(q+\Delta q,\ q_{\min},\ q_{\max}\right),
+\end{align*}
+where the clip keeps every joint within its limits at each step.
+
+\section{Adaptive damping}
+
+Damping slows down convergence, so it is applied only near singularities. The
+distance to a singularity is measured by the manipulability $w$:
+\[
+w=\sqrt{\left|\det(JJ^\top)\right|},\qquad
+\lambda^2=\begin{cases}
+\lambda_{\max}^2\left(1-(w/\varepsilon)^2\right), & w<\varepsilon,\\
+0, & \text{otherwise}.
+\end{cases}
+\]
+Far from singularities ($\lambda=0$) the update is the plain Moore--Penrose
+pseudo-inverse.
+
+\section{Cartesian interpolation and multiple restarts}
+
+A single descent may get stuck in a local minimum or diverge, especially for
+large motions. The solver therefore works in two phases.
+
+\paragraph{Phase 1: Cartesian interpolation}
+Starting from the current configuration (\texttt{angles\_depart}, or HOME if none
+is given), the straight segment from the current tool position to the target is
+split into 20 equal sub-targets. Each sub-target is solved with DLS, starting from
+the solution of the previous one. If every sub-target converges, the last
+solution is returned.
+
+\paragraph{Phase 2: multiple restarts}
+If a sub-target fails, the solver runs DLS directly on the final target from
+several starting points: the current configuration, then N\_RESTARTS random
+configurations drawn uniformly within the joint limits.
+\begin{lstlisting}[language=Python]
+rng = np.random.default_rng(42)         # same sequence at every call
+starts = [current_config]
+for _ in range(N_RESTARTS):
+    starts.append([rng.uniform(lo, hi) for (lo, hi) in JOINT_LIMITS])
+\end{lstlisting}
+The best solution over all starts is kept, and the search stops as soon as one
+start converges. Because the random generator is re-seeded at every call, the
+solver is deterministic for a given input.
+
+\section{Complete algorithm (one start)}
+
+\begin{lstlisting}
+function ik_from(target, q_init):
+    q <- q_init ; best <- q_init ; best_err <- infinity
+    for iter in 1 .. MAX_ITER:
+        xyz, frames <- FK(q)
+        e   <- target - xyz
+        err <- norm(e)
+        if err < best_err: best <- q ; best_err <- err
+        if err < TOL:      return q, err          # converged
+        J    <- jacobian(q, frames)
+        w    <- sqrt(|det(J J^T)|)
+        lam2 <- lam_max^2 * (1 - (w/eps)^2)  if w < eps  else 0
+        J_dls <- J^T (J J^T + lam2 I)^(-1)
+        q    <- clip(q + alpha * J_dls e)
+    return best, best_err                          # not converged
+\end{lstlisting}
+
+\section{Joint 5}
+
+J5 rotates the gripper about the tool axis, which passes through the tool tip,
+so it does not change the tip position. It is therefore not part of the problem
+solved here: its value is set by the user and inserted after convergence.
+\begin{lstlisting}[language=Python]
+servos    = np.degrees(q_best + OFFSET)
+servos[4] = theta5_servo_deg            # user-defined gripper angle
+\end{lstlisting}
+
+\section{Validation}
+
+The numerical solver is run from HOME on the same base targets as the analytical
+solver. With TOL $=\SI{10}{\milli\metre}$ the iteration stops as soon as the error
+is below \SI{10}{\milli\metre}, so an accepted solution can have any residual
+below that value; it is not an exact solution.
+
+\begin{table}[H]
+\centering
+\caption{Numerical solver, measured residuals (TOL $=\SI{10}{\milli\metre}$).
+$\varphi_{\text{real}}$ is the wrist pitch chosen by the optimiser; the
+manipulability is normalised by $(L_3+L_4)^3$.}
+\label{tab:numresults}
+\begin{tabular}{lrrr}
+\toprule
+Target $[X,Y,Z]$ (mm) & FK error (mm) & $\varphi_{\text{real}}$ (deg) & Manipulability \\
+\midrule
+$[0,\ 163.85,\ 273.20]$ & 0.00 & 0.0 & 1.1975 \\
+$[0,\ 0,\ 437.05]$ & 9.08 & 79.1 & 0.0139 \\
+$[-163.85,\ 0,\ 273.20]$ & 8.33 & 1.3 & 1.1701 \\
+$[0,\ -163.85,\ 273.20]$ & 8.34 & 89.4 & 1.1809 \\
+$[100,\ 150,\ 300]$ & 5.20 & 9.2 & 1.2513 \\
+$[150,\ 100,\ 300]$ & 8.16 & 9.1 & 1.2433 \\
+$[100,\ 0,\ 350]$ & 4.97 & 29.7 & 0.6893 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+All targets converge within the tolerance. The first row is HOME itself, the
+starting configuration. The target $[0,0,437.05]$ is the fully extended vertical
+arm, a singular configuration (manipulability 0.0139, two orders of magnitude
+below the other rows), where the solver stops with a residual close to the
+tolerance. The wrist pitch is not an input of the numerical solver: it is a free
+variable chosen by the optimiser, whereas the analytical solver takes $\varphi$ as
+an explicit input.
+
+\section{Warm start for sequential motion}
+
+When the robot moves from one target to the next, the previous configuration can
+be passed as the starting point (\texttt{angles\_depart}). The iteration then
+starts close to the solution and successive configurations stay close to each
+other.
+
+\begin{table}[H]
+\centering
+\caption{Three-move sequence from HOME, each move starting from the previous solution.}
+\label{tab:warm}
+\begin{tabular}{llrr}
+\toprule
+Step & Target (mm) & FK error (mm) & Largest servo change (deg) \\
+\midrule
+HOME & $[0,\ 163.85,\ 273.20]$ & 0.00 & -- \\
+Move 1 & $[50,\ 150,\ 280]$ & 5.20 & 16.6 \\
+Move 2 & $[100,\ 120,\ 300]$ & 9.95 & 19.8 \\
+Move 3 & $[120,\ 80,\ 320]$ & 5.77 & 17.8 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% ══════════════════════════════════════════════════════════════════════════
+\chapter{Comparison of the Two Solvers}
+\label{ch:comparison}
+
+\section{Protocol}
+
+All figures in this chapter are produced by the script \texttt{benchmark.py} of
+the repository (Appendix~\ref{app:code}), with the two solvers run on the same
+inputs.
+\begin{itemize}
+\item \textbf{Reachable targets.} 300 targets obtained by applying the forward
+  kinematics to random servo vectors drawn uniformly within the limits of J1--J4
+  (J5 $=90^\circ$), keeping only $Z>0$ (fixed seed 42). Every target is therefore
+  reachable by construction; 161 of them are behind the robot ($Y<0$).
+\item \textbf{Analytical solver.} Direct then mirror solution with pitch fallback,
+  requested pitch $\varphi=0^\circ$.
+\item \textbf{Numerical solver.} Default parameters of Table~\ref{tab:numparams},
+  started from HOME.
+\item \textbf{Error.} Distance between the target and the forward kinematics of
+  the returned servo vector. This measures consistency with the model, not
+  accuracy on the physical robot.
+\item \textbf{Time.} Wall-clock time per call (Python/NumPy, one run on a Linux
+  laptop). Absolute values depend on the machine; only the orders of magnitude
+  and the ratio between the solvers are meaningful.
+\end{itemize}
+
+\section{Precision, speed and success rate}
+
+\begin{table}[H]
+\centering
+\caption{Results on 300 reachable targets.}
+\label{tab:bench}
+\begin{tabular}{lrr}
+\toprule
+Metric & Analytical & Numerical (TOL $=\SI{10}{\milli\metre}$) \\
+\midrule
+Targets solved & 300 / 300 & 300 / 300 \\
+Targets behind the robot ($Y<0$) solved & 161 / 161 & 161 / 161 \\
+FK error, median & \SI{0.013}{\milli\metre} & \SI{7.80}{\milli\metre} \\
+FK error, maximum & \SI{0.49}{\milli\metre} & \SI{10.00}{\milli\metre} \\
+Time per call, median & \SI{0.87}{\milli\second} & \SI{11.8}{\milli\second} \\
+Time per call, 95th percentile & \SI{1.5}{\milli\second} & \SI{304}{\milli\second} \\
+Time per call, maximum & \SI{2.4}{\milli\second} & \SI{448}{\milli\second} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Analytical solver}
+It is accurate to well below a millimetre. Its largest errors (up to
+\SI{0.49}{\milli\metre}) occur at the edge of the workspace, where the
+\SI{0.5}{\milli\metre} reach margin of Step~2 applies because the pitch search
+uses $5^\circ$ steps. Its cost is bounded by the pitch search
+(Section~\ref{sec:pipeline}). With $\varphi_{\text{in}}=0^\circ$, a different pitch
+was needed for 242 of the 300 targets: a horizontal tool is often not compatible
+with a random target.
+
+\paragraph{Numerical solver}
+Its error is not a property of the method but of its tolerance, as the next
+section shows. The maximum of \SI{10.00}{\milli\metre}, very slightly above TOL, is
+caused by rounding the returned servo commands to $0.01^\circ$ after convergence.
+The time distribution has two groups: most calls finish during the Cartesian
+interpolation in about \SI{10}{\milli\second}, but a large share of them (about
+half) needs the multi-restart phase and takes several hundred milliseconds.
+
+\section{Effect of the numerical tolerance}
+
+The same 300 targets, solved with different values of TOL:
+
+\begin{table}[H]
+\centering
+\caption{Numerical solver for different convergence tolerances (300 targets).}
+\label{tab:tol}
+\small
+\begin{tabular}{rrrrrr}
+\toprule
+TOL (mm) & Solved & Median err.\ (mm) & Max err.\ (mm) & Median time (ms) & 95th pct.\ time (ms) \\
+\midrule
+10   & 300 / 300 & 7.80  & 10.00 & 11.7  & 309 \\
+1    & 300 / 300 & 0.76  & 1.00  & 171   & 366 \\
+0.1  & 300 / 300 & 0.079 & 0.14  & 194   & 379 \\
+0.01 & 300 / 300 & 0.018 & 0.056 & 210   & 380 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Tightening the tolerance reduces the error proportionally, down to about
+\SI{0.01}{\milli\metre}. Below that, the error stops decreasing because the servo
+commands are rounded to $0.01^\circ$. The cost increases: as soon as TOL is
+\SI{1}{\milli\metre} or less, the Cartesian interpolation fails more often and most
+calls go through the multi-restart phase, so the median time rises from about 12
+to about \SI{200}{\milli\second}. The precision of the numerical solver is thus a
+setting, traded against computing time.
+
+\section{Workspace coverage}
+
+300 points were drawn uniformly in the box $X,Y\in[-250,250]$ mm,
+$Z\in[0,480]$ mm, without knowing whether they are reachable.
+
+\begin{table}[H]
+\centering
+\caption{Solvers on 300 random points of unknown reachability.}
+\label{tab:coverage}
+\begin{tabular}{lr}
+\toprule
+Outcome & Points \\
+\midrule
+Solved by the analytical solver & 201 \\
+Solved by the numerical solver (TOL $=\SI{10}{\milli\metre}$) & 217 \\
+Solved by both & 201 \\
+Solved by the analytical solver only & 0 \\
+Solved by the numerical solver only & 16 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The 16 points accepted only by the numerical solver have residuals between 6.2
+and \SI{10.0}{\milli\metre}. They lie just outside the workspace and are accepted
+only because the tolerance is \SI{10}{\milli\metre}: they are not exact solutions,
+and they do not show that the numerical solver reaches more of the workspace.
+Every point that the numerical solver reaches accurately is also solved by the
+analytical solver.
+
+\section{Qualitative comparison}
+
+\begin{table}[H]
+\centering
+\caption{Qualitative comparison.}
+\label{tab:qualitative}
+\small
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash\bfseries}p{3.4cm}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X}
+\toprule
+Criterion & Analytical & Numerical \\
+\midrule
+Wrist pitch $\varphi$ & explicit input; automatic search for another $\varphi$ if needed & free variable chosen by the optimiser, not controllable \\
+Elbow configuration & both configurations enumerated explicitly & depends on the starting configuration \\
+Targets with $Y<0$ & mirror construction (Section~\ref{sec:mirror}) & handled naturally by the joint limits of the model \\
+Near singularities & reach test and final FK check & adaptive damping \\
+Precision & exact up to rounding ($<\SI{0.5}{\milli\metre}$) & set by TOL \\
+Speed & about \SI{1}{\milli\second}, bounded & 10 to several hundred \si{\milli\second}, irregular \\
+Determinism & deterministic & deterministic for a given input (fixed seed) \\
+Generality & specific to this arm geometry & any serial chain with a forward model \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Limitations}
+
+\begin{itemize}
+\item Both solvers are position solvers: the full orientation of the end-effector
+  is not constrained. The analytical solver controls only the wrist pitch
+  $\varphi$, and J5 is set by the user.
+\item The model neglects the small URDF offsets of Table~\ref{tab:neglected} (a few
+  tenths of a millimetre). All reported errors measure consistency with this
+  model, not accuracy on the physical robot.
+\item Analytical solver: the returned pitch may differ from the requested one (search
+  in $5^\circ$ steps), and any result with an error above \SI{1}{\milli\metre} is
+  rejected.
+\item Numerical solver: the residual is only bounded by TOL, the cost is higher and
+  irregular, and targets just outside the workspace can be accepted.
+\item Self-collisions, the table and obstacles are not modelled: some
+  configurations allowed by the joint limits cannot be used on the real robot
+  (Table~\ref{tab:charconf}).
+\end{itemize}
+
+% ══════════════════════════════════════════════════════════════════════════
+\chapter{Conclusion}
+\label{ch:conclusion}
+
+The forward and inverse kinematics of the DOFBOT have been derived from its URDF
+file alone, and two independent inverse-kinematic solvers have been implemented
+and compared on the same targets.
+
+The \textbf{analytical solver} is the reference for this arm. It is exact up to
+rounding, fast (about one millisecond) and gives explicit control of the wrist
+pitch and of the elbow configuration. With the mirror construction, it also
+reaches targets behind the robot despite the $[0^\circ,180^\circ]$ range of the
+base joint.
+
+The \textbf{numerical solver} is generic: it needs only the forward kinematics, so
+it would work for another arm without a new derivation. Its precision is set by a
+single tolerance and is traded against computing time. It does not control the
+wrist pitch and, with a loose tolerance, can accept approximate solutions just
+outside the workspace.
+
+The choice between the two therefore depends on the application: the analytical
+solver when precision, speed and control of the tool pitch matter, the numerical
+solver when the arm geometry changes or no closed-form solution is available.
+The interactive visualizer of the repository makes this comparison visible
+target by target.
+
+Possible extensions include constraining the full end-effector orientation,
+modelling collisions with the table and the robot body, and measuring the
+accuracy of both solvers on the physical arm.
+
+% ══════════════════════════════════════════════════════════════════════════
+\appendix
+\chapter{Correspondence with the Source Code}
+\label{app:code}
+
+\begin{table}[H]
+\centering
+\caption{Functions of the repository and the sections that describe them.}
+\small
+\begin{tabularx}{\textwidth}{>{\ttfamily}p{4.4cm}X}
+\toprule
+\normalfont Function & Described in \\
+\midrule
+fk (both modules) & Chapter~\ref{ch:fk}: DH forward kinematics, also used to check IK results \\
+fk\_geometrique & Equations~\eqref{eq:planarR}--\eqref{eq:planarZ}: planar forward model in geometric angles \\
+ik & Sections 4.3--4.8: direct solution for one pitch and one elbow configuration \\
+ik\_auto & Section~\ref{sec:pipeline}: pitch search and elbow enumeration \\
+ik\_miroir & Section~\ref{sec:mirror}: mirror construction \\
+ik\_auto\_full & Section~\ref{sec:pipeline}: direct, then mirror \\
+ik\_numerical.ik & Chapter~\ref{ch:numerical}: Cartesian interpolation, DLS, multiple restarts \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+In the code, the argument \texttt{coude\_haut} (French for ``elbow up'') selects
+the elbow configuration: \texttt{True} for elbow up ($\q3<0$) and \texttt{False}
+for elbow down ($\q3>0$). \texttt{ik\_auto} tries \texttt{False} first.
+
+\section*{Reproducing the results}
+
+\begin{lstlisting}[language=bash]
+python3 arm_ik_algebrique.py    # analytical test suite (16 targets)
+python3 ik_numerical.py         # numerical test suite and warm-start sequence
+python3 benchmark.py            # all figures of Chapter 6 (a few minutes)
+python3 visualizer_compare.py   # interactive 3D comparison
+\end{lstlisting}
+
+\end{document}
